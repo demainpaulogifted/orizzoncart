@@ -20,7 +20,6 @@ type Merchant = {
   is_verified?: boolean | null;
   is_on_marketplace?: boolean | null;
   business_state?: string | null;
-  business_lga?: string | null;
   business_address?: string | null;
   business_locations?: any[] | null;
   [key: string]: any;
@@ -88,26 +87,30 @@ function MetricCard({
   value,
   detail,
   icon,
-  iconStyle,
+  accent,
 }: {
   label: string;
   value: string | number;
   detail?: string;
   icon: string;
-  iconStyle: string;
+  accent: string;
 }) {
   return (
     <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-semibold text-slate-500">{label}</p>
-        <span className={`flex h-9 w-9 items-center justify-center rounded-xl text-lg ${iconStyle}`}>
+        <span
+          className={`flex h-9 w-9 items-center justify-center rounded-xl text-lg ${accent}`}
+        >
           {icon}
         </span>
       </div>
       <p className="mt-3 break-words text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
         {value}
       </p>
-      {detail && <p className="mt-1 text-xs text-slate-500">{detail}</p>}
+      {detail && (
+        <p className="mt-1 text-xs text-slate-500">{detail}</p>
+      )}
     </div>
   );
 }
@@ -142,7 +145,9 @@ export default function DashboardHome() {
   const [counts, setCounts] = useState({ products: 0, pages: 0 });
 
   const [showSteps, setShowSteps] = useState(false);
+  const [showMarketplaceSteps, setShowMarketplaceSteps] = useState(false);
   const [setupGuidesDismissed, setSetupGuidesDismissed] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [analyticsError, setAnalyticsError] = useState(false);
 
@@ -187,7 +192,9 @@ export default function DashboardHome() {
         const merchantList = merchants || [];
 
         const active =
-          merchantList.find((item: Merchant) => item.id === cookieId) ||
+          merchantList.find(
+            (item: Merchant) => item.id === cookieId
+          ) ||
           merchantList[0] ||
           null;
 
@@ -198,11 +205,10 @@ export default function DashboardHome() {
 
         setMerchant(active);
 
-        // Persistent guide dismissal per merchant.
+        // Persistent dismissal, separately stored for each merchant.
         try {
-          setSetupGuidesDismissed(
-            localStorage.getItem(`orz_dashboard_guides_dismissed_${active.id}`) === '1'
-          );
+          const key = `orz_dashboard_guides_dismissed_${active.id}`;
+          setSetupGuidesDismissed(localStorage.getItem(key) === '1');
         } catch {
           setSetupGuidesDismissed(false);
         }
@@ -223,6 +229,7 @@ export default function DashboardHome() {
         ]);
 
         if (cancelled) return;
+
         if (productsError) throw productsError;
         if (pagesError) throw pagesError;
 
@@ -244,7 +251,10 @@ export default function DashboardHome() {
         const analytics = await response.json();
 
         if (!cancelled) {
-          setStats({ ...EMPTY_STATS, ...analytics });
+          setStats({
+            ...EMPTY_STATS,
+            ...analytics,
+          });
         }
       } catch (error) {
         if (
@@ -318,6 +328,8 @@ export default function DashboardHome() {
     );
   }
 
+  const canDismissSetup = Boolean(merchant.payment_activated_at);
+
   const storeUrl = merchant.store_slug
     ? `https://${merchant.store_slug}.orizzoncart.com.ng`
     : '/dashboard';
@@ -329,6 +341,60 @@ export default function DashboardHome() {
     merchant.flutterwave_secret_key
   );
 
+  const storeSteps = [
+    {
+      done: true,
+      title: 'Create your store',
+      tip: 'Your store has been created.',
+      href: storeUrl,
+      cta: 'View Store',
+    },
+    {
+      done: counts.products > 0,
+      title: 'Add your first product',
+      tip: 'Give customers something to discover.',
+      href: '/dashboard/products/add',
+      cta: 'Add Product',
+    },
+    {
+      done: !!merchant.shipping_mode,
+      title: 'Set delivery zones',
+      tip: 'Configure how customers receive their orders.',
+      href: '/dashboard/settings/shipping',
+      cta: 'Set Delivery',
+    },
+    {
+      done: counts.pages > 0,
+      title: 'Add a trust page',
+      tip: 'A Refund Policy or About page builds trust.',
+      href: '/dashboard/pages',
+      cta: 'Create Page',
+    },
+    {
+      done: merchant.payment_receiving_status === 'ACTIVE',
+      title: 'Activate payments',
+      tip: 'Activate your payment receiving account.',
+      href: '/dashboard/settings/payment',
+      cta: 'Activate',
+    },
+    {
+      done: hasPayout,
+      title: 'Connect payout method',
+      tip: 'Configure where your business receives money.',
+      href: '/dashboard/settings/payment',
+      cta: 'Connect',
+    },
+  ];
+
+  const storeDoneCount = storeSteps.filter((step) => step.done).length;
+
+  const storeProgress = Math.min(
+    Math.round((storeDoneCount / storeSteps.length) * 80),
+    80
+  );
+
+  const storeComplete = storeDoneCount === storeSteps.length;
+
   const hasLocation = !!(
     (merchant.business_state && merchant.business_state.trim()) ||
     (merchant.business_address && merchant.business_address.trim()) ||
@@ -339,99 +405,17 @@ export default function DashboardHome() {
   const isVerified = !!merchant.is_verified && hasLocation;
   const isOnMarketplace = !!merchant.is_on_marketplace;
 
-  // Unified setup: Store setup (80%) + Marketplace setup (20%).
-  const setupSteps = [
-    {
-      done: true,
-      weight: 10,
-      title: 'Create your store',
-      tip: 'Your store has been created.',
-      href: storeUrl,
-      cta: 'View Store',
-      group: 'Store',
-    },
-    {
-      done: counts.products > 0,
-      weight: 15,
-      title: 'Add your first product',
-      tip: 'Give customers something to discover.',
-      href: '/dashboard/products/add',
-      cta: 'Add Product',
-      group: 'Store',
-    },
-    {
-      done: !!merchant.shipping_mode,
-      weight: 15,
-      title: 'Configure delivery',
-      tip: 'Set delivery options and zones for your customers.',
-      href: '/dashboard/settings/shipping',
-      cta: 'Set Delivery',
-      group: 'Store',
-    },
-    {
-      done: counts.pages > 0,
-      weight: 10,
-      title: 'Add a trust page',
-      tip: 'A Refund Policy or About page builds trust.',
-      href: '/dashboard/pages',
-      cta: 'Create Page',
-      group: 'Store',
-    },
-    {
-      done: merchant.payment_receiving_status === 'ACTIVE',
-      weight: 20,
-      title: 'Activate payments',
-      tip: 'Activate your payment receiving account.',
-      href: '/dashboard/settings/payment',
-      cta: 'Activate',
-      group: 'Store',
-    },
-    {
-      done: hasPayout,
-      weight: 10,
-      title: 'Connect payout method',
-      tip: 'Configure where your business receives money.',
-      href: '/dashboard/settings/payment',
-      cta: 'Connect',
-      group: 'Store',
-    },
-    {
-      done: hasLocation,
-      weight: 7,
-      title: 'Add business location',
-      tip: 'Help customers discover your business location.',
-      href: '/dashboard/settings/verification',
-      cta: 'Add Location',
-      group: 'Marketplace',
-    },
-    {
-      done: isVerified,
-      weight: 7,
-      title: 'Business verification',
-      tip: 'Your business location must be verified.',
-      href: '/dashboard/settings/verification',
-      cta: 'Verify',
-      group: 'Marketplace',
-    },
-    {
-      done: isOnMarketplace && isVerified,
-      weight: 6,
-      title: 'Marketplace listing and sync',
-      tip: 'Make eligible products discoverable on Marketplace.',
-      href: '/dashboard/settings/marketplace',
-      cta: 'Marketplace',
-      group: 'Marketplace',
-    },
-  ];
+  let marketplaceProgress = 0;
 
-  const completedSteps = setupSteps.filter((step) => step.done).length;
-  const totalProgress = setupSteps.reduce(
-    (total, step) => total + (step.done ? step.weight : 0),
-    0
-  );
-  const setupComplete = totalProgress === 100;
-  const pendingSetup = setupSteps.filter((step) => !step.done).length;
-  const canDismissSetup = Boolean(merchant.payment_activated_at);
+  if (hasLocation) marketplaceProgress += 7;
+  if (isVerified) marketplaceProgress += 7;
+  if (isOnMarketplace && isVerified) marketplaceProgress += 6;
+
+  marketplaceProgress = Math.min(marketplaceProgress, 20);
+
+  const marketplaceDone = marketplaceProgress === 20;
+
+  const pendingSetup = storeSteps.filter((step) => !step.done).length;
 
   const quickActions = [
     {
@@ -474,29 +458,6 @@ export default function DashboardHome() {
   return (
     <div className="mx-auto max-w-5xl space-y-5 pb-10">
 
-      {/* PAYMENT ACTIVATION NOTICE */}
-      {merchant.payment_receiving_status !== 'ACTIVE' && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">⚠️</span>
-            <div className="min-w-0 flex-1">
-              <p className="font-bold text-amber-900">
-                Store payment activation required
-              </p>
-              <p className="mt-1 text-xs text-amber-800">
-                Complete payment activation to start receiving online payments.
-              </p>
-            </div>
-            <Link
-              href="/dashboard/settings/payment"
-              className="shrink-0 rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white"
-            >
-              Activate
-            </Link>
-          </div>
-        </div>
-      )}
-
       {/* WELCOME */}
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
@@ -504,15 +465,25 @@ export default function DashboardHome() {
             <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-purple-50 text-3xl">
               🏪
             </div>
+
             <div className="min-w-0">
               <p className="text-sm text-slate-500">Welcome back,</p>
               <h1 className="mt-1 break-words text-xl font-extrabold text-slate-900 sm:text-2xl">
                 {merchant.store_name || 'Your Store'}
               </h1>
+
               <div className="mt-2 flex items-center gap-2">
-                <span className={`h-2.5 w-2.5 rounded-full ${merchant.is_active ? 'bg-green-500' : 'bg-slate-400'}`} />
+                <span
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    merchant.is_active
+                      ? 'bg-green-500'
+                      : 'bg-slate-400'
+                  }`}
+                />
                 <p className="text-xs text-slate-500">
-                  {merchant.is_active ? 'Store active' : 'Store status'}
+                  {merchant.is_active
+                    ? 'Store active'
+                    : 'Store status'}
                 </p>
               </div>
             </div>
@@ -527,17 +498,17 @@ export default function DashboardHome() {
         </div>
       </section>
 
-      {/* UNIFIED STORE + MARKETPLACE SETUP */}
+      {/* STORE SETUP */}
       {!setupGuidesDismissed && (
         <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
           <div className="p-5 sm:p-6">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
               <div className="flex shrink-0 flex-col items-center justify-center rounded-2xl bg-purple-50 p-5 sm:w-36">
                 <p className="text-3xl font-extrabold text-purple-700">
-                  {totalProgress}%
+                  {storeProgress}%
                 </p>
                 <p className="text-xs font-medium text-slate-500">
-                  Overall setup
+                  Setup complete
                 </p>
               </div>
 
@@ -545,44 +516,56 @@ export default function DashboardHome() {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wider text-purple-700">
-                      Store + Marketplace
+                      Your business
                     </p>
                     <h2 className="mt-1 text-lg font-extrabold text-slate-900">
-                      {setupComplete ? 'Setup complete' : 'Set up your business'}
+                      {storeComplete
+                        ? 'Store setup complete'
+                        : 'Store setup progress'}
                     </h2>
                   </div>
+
                   <span className="shrink-0 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
-                    {completedSteps} of {setupSteps.length}
+                    {storeDoneCount} of {storeSteps.length}
                   </span>
                 </div>
 
                 <p className="mt-2 text-sm text-slate-500">
-                  Complete your store and Marketplace setup to get the most out of OrizzonCart.
+                  Complete the remaining steps to unlock more opportunities.
                 </p>
 
                 <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-slate-100">
                   <div
                     className="h-full rounded-full bg-purple-600 transition-all duration-500"
-                    style={{ width: `${totalProgress}%` }}
+                    style={{ width: `${storeProgress}%` }}
                   />
                 </div>
 
                 <div className="mt-4 flex flex-wrap gap-2">
-                  <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-600">
-                    Store · 80%
-                  </span>
-                  <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-600">
-                    Marketplace · 20%
-                  </span>
+                  {storeSteps.map((step, index) => (
+                    <span
+                      key={step.title}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                        step.done
+                          ? 'border-green-100 bg-green-50 text-green-700'
+                          : 'border-purple-100 bg-purple-50 text-purple-700'
+                      }`}
+                    >
+                      {step.done ? '✓' : index + 1}
+                      {step.title}
+                    </span>
+                  ))}
                 </div>
               </div>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <p className="text-xs text-slate-500">
-                {setupComplete
-                  ? 'All setup requirements completed.'
-                  : `${pendingSetup} setup ${pendingSetup === 1 ? 'task' : 'tasks'} remaining.`}
+                {storeComplete
+                  ? 'Your essential store setup is complete.'
+                  : `${pendingSetup} setup ${
+                      pendingSetup === 1 ? 'task' : 'tasks'
+                    } remaining.`}
               </p>
 
               <div className="flex flex-wrap gap-2">
@@ -600,7 +583,7 @@ export default function DashboardHome() {
                     onClick={dismissGuides}
                     className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-500 hover:bg-slate-50"
                   >
-                    Dismiss guides
+                    Hide guides
                   </button>
                 )}
               </div>
@@ -608,7 +591,7 @@ export default function DashboardHome() {
 
             {showSteps && (
               <div className="mt-5 space-y-2 border-t border-slate-100 pt-4">
-                {setupSteps.map((step, index) => (
+                {storeSteps.map((step, index) => (
                   <div
                     key={step.title}
                     className={`flex items-center gap-3 rounded-2xl border p-3 ${
@@ -628,14 +611,9 @@ export default function DashboardHome() {
                     </span>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-bold text-slate-800">
-                          {step.title}
-                        </p>
-                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200">
-                          {step.group} · {step.weight}%
-                        </span>
-                      </div>
+                      <p className="text-sm font-bold text-slate-800">
+                        {step.title}
+                      </p>
                       <p className="mt-1 text-xs text-slate-500">
                         {step.done ? 'Completed' : step.tip}
                       </p>
@@ -657,10 +635,10 @@ export default function DashboardHome() {
             )}
           </div>
 
-          {setupComplete && (
+          {storeComplete && (
             <div className="border-t border-green-100 bg-green-50/50 px-5 py-3">
               <p className="text-xs font-semibold text-green-700">
-                ✓ Your store and Marketplace setup are complete.
+                ✓ All essential store setup requirements completed.
               </p>
             </div>
           )}
@@ -675,12 +653,136 @@ export default function DashboardHome() {
             onClick={restoreGuides}
             className="rounded-xl border border-purple-200 bg-white px-4 py-2 text-xs font-bold text-purple-700 hover:bg-purple-50"
           >
-            Show setup guides ↑
+            Show store guides ↑
           </button>
         </div>
       )}
 
-      {/* DELIVERY SHORTCUT */}
+      {/* MARKETPLACE SETUP */}
+      {!setupGuidesDismissed && (
+        <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-orange-600">
+                Optional growth opportunity
+              </p>
+              <h2 className="mt-1 text-lg font-extrabold text-slate-900">
+                Marketplace visibility
+              </h2>
+              <p className="mt-2 max-w-lg text-sm leading-relaxed text-slate-500">
+                Reach more customers by making your business discoverable on OrizzonCart Marketplace.
+              </p>
+            </div>
+
+            <div className="shrink-0 rounded-2xl bg-orange-50 px-5 py-4 text-center">
+              <p className="text-2xl font-extrabold text-purple-700">
+                {marketplaceProgress}%
+              </p>
+              <p className="text-xs text-slate-500">of 20%</p>
+            </div>
+          </div>
+
+          <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full bg-orange-400 transition-all duration-500"
+              style={{
+                width: `${(marketplaceProgress / 20) * 100}%`,
+              }}
+            />
+          </div>
+
+          <div className="mt-4 flex items-center justify-between gap-3">
+            <p className="text-xs text-slate-500">
+              {marketplaceDone
+                ? 'Marketplace requirements completed.'
+                : 'Optional. Your own store can operate without completing these steps.'}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setShowMarketplaceSteps(!showMarketplaceSteps)}
+              className="shrink-0 rounded-xl border border-orange-200 bg-orange-50 px-4 py-2.5 text-xs font-bold text-orange-700"
+            >
+              {showMarketplaceSteps ? 'Hide ↑' : 'Explore ↓'}
+            </button>
+          </div>
+
+          {showMarketplaceSteps && (
+            <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
+              {[
+                {
+                  done: hasLocation,
+                  title: 'Add business location',
+                  href: '/dashboard/settings/verification',
+                  cta: 'Add location',
+                  description: 'Help nearby customers discover your business.',
+                },
+                {
+                  done: isVerified,
+                  title: 'Admin verification',
+                  href: null,
+                  cta: '',
+                  description: hasLocation
+                    ? 'Your submitted location awaits verification if not yet approved.'
+                    : 'Submit your business location first.',
+                },
+                {
+                  done: isOnMarketplace && isVerified,
+                  title: 'List and sync products',
+                  href: '/dashboard/settings/marketplace',
+                  cta: 'Marketplace',
+                  description: 'Make eligible products discoverable on Marketplace.',
+                },
+              ].map((step, index) => (
+                <div
+                  key={step.title}
+                  className={`flex items-center gap-3 rounded-2xl border p-3 ${
+                    step.done
+                      ? 'border-green-100 bg-green-50/50'
+                      : 'border-slate-100 bg-slate-50'
+                  }`}
+                >
+                  <span
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+                      step.done
+                        ? 'bg-green-500 text-white'
+                        : 'bg-white text-slate-500 ring-1 ring-slate-200'
+                    }`}
+                  >
+                    {step.done ? '✓' : index + 1}
+                  </span>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-800">
+                      {step.title}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {step.done ? 'Completed' : step.description}
+                    </p>
+                  </div>
+
+                  {!step.done && step.href && (
+                    <Link
+                      href={step.href}
+                      className="shrink-0 rounded-xl bg-purple-600 px-3 py-2 text-xs font-bold text-white"
+                    >
+                      {step.cta}
+                    </Link>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {marketplaceDone && (
+            <div className="mt-4 rounded-2xl border border-green-100 bg-green-50/50 p-3 text-center text-xs font-bold text-green-700">
+              Marketplace setup complete.
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* DELIVERY SETUP PROMPT */}
       <Link
         href="/dashboard/settings/shipping"
         className="group flex flex-col gap-4 rounded-3xl border border-orange-100 bg-orange-50/50 p-5 transition hover:border-orange-200 sm:flex-row sm:items-center sm:justify-between sm:p-6"
@@ -698,6 +800,7 @@ export default function DashboardHome() {
             </p>
           </div>
         </div>
+
         <span className="inline-flex shrink-0 items-center justify-center rounded-xl bg-purple-600 px-5 py-3 text-sm font-bold text-white transition group-hover:bg-purple-700">
           Configure →
         </span>
@@ -738,7 +841,7 @@ export default function DashboardHome() {
             value={stats.visitors.toLocaleString()}
             detail="Last 30 days"
             icon="👥"
-            iconStyle="bg-violet-50 text-violet-700"
+            accent="bg-violet-50 text-violet-700"
           />
 
           <MetricCard
@@ -746,7 +849,7 @@ export default function DashboardHome() {
             value={stats.orders.toLocaleString()}
             detail={`${stats.pending_orders} pending payment`}
             icon="🛍️"
-            iconStyle="bg-green-50 text-green-700"
+            accent="bg-green-50 text-green-700"
           />
 
           <MetricCard
@@ -754,7 +857,7 @@ export default function DashboardHome() {
             value={formatCurrency(stats.revenue)}
             detail="Paid, non-refunded orders"
             icon="₦"
-            iconStyle="bg-amber-50 text-amber-700"
+            accent="bg-amber-50 text-amber-700"
           />
 
           <MetricCard
@@ -762,7 +865,7 @@ export default function DashboardHome() {
             value={`${stats.conversion_rate.toFixed(1)}%`}
             detail="Last 30 days"
             icon="↗"
-            iconStyle="bg-blue-50 text-blue-700"
+            accent="bg-blue-50 text-blue-700"
           />
         </div>
 
@@ -784,12 +887,14 @@ export default function DashboardHome() {
               sales={stats.today_revenue}
               accent="text-blue-700"
             />
+
             <PerformanceCard
               title="This week"
               orders={stats.week_orders}
               sales={stats.week_revenue}
               accent="text-purple-700"
             />
+
             <PerformanceCard
               title="This month"
               orders={stats.month_orders}
@@ -807,10 +912,26 @@ export default function DashboardHome() {
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: 'Paid orders', value: stats.paid_orders, color: 'text-green-700' },
-              { label: 'Pending payment', value: stats.pending_orders, color: 'text-amber-700' },
-              { label: 'Delivered', value: stats.completed_orders, color: 'text-blue-700' },
-              { label: 'Cancelled', value: stats.cancelled_orders, color: 'text-red-700' },
+              {
+                label: 'Paid orders',
+                value: stats.paid_orders,
+                color: 'text-green-700',
+              },
+              {
+                label: 'Pending payment',
+                value: stats.pending_orders,
+                color: 'text-amber-700',
+              },
+              {
+                label: 'Delivered',
+                value: stats.completed_orders,
+                color: 'text-blue-700',
+              },
+              {
+                label: 'Cancelled',
+                value: stats.cancelled_orders,
+                color: 'text-red-700',
+              },
             ].map((item) => (
               <div
                 key={item.label}
@@ -842,13 +963,15 @@ export default function DashboardHome() {
 
       {/* QUICK ACTIONS */}
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="mb-4">
-          <h2 className="text-lg font-extrabold text-slate-900">
-            Quick Actions
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Shortcuts to manage your business
-          </p>
+        <div className="mb-4 flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-900">
+              Quick Actions
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Shortcuts to manage your business
+            </p>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -867,12 +990,13 @@ export default function DashboardHome() {
         </div>
       </section>
 
-      {/* INVITE & EARN */}
+      {/* INVITE EARN */}
       <section className="flex flex-col gap-4 rounded-3xl border border-amber-100 bg-amber-50/70 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div className="flex min-w-0 items-center gap-4">
           <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white text-3xl">
             🎁
           </div>
+
           <div className="min-w-0">
             <h2 className="font-extrabold text-slate-900">
               Invite & Earn ₦1,500
@@ -882,6 +1006,7 @@ export default function DashboardHome() {
             </p>
           </div>
         </div>
+
         <Link
           href="/invite/join"
           className="inline-flex shrink-0 items-center justify-center rounded-xl bg-amber-500 px-5 py-3 text-sm font-extrabold text-white transition hover:bg-amber-600"
