@@ -27,6 +27,14 @@ type Merchant = {
   [key: string]: any;
 };
 
+type DailyStat = {
+  date: string;
+  visitors?: number;
+  pageviews?: number;
+  orders?: number;
+  revenue?: number;
+};
+
 type DashboardStats = {
   visitors: number;
   pageviews: number;
@@ -44,6 +52,7 @@ type DashboardStats = {
   month_orders: number;
   month_revenue: number;
   conversion_rate: number;
+  daily?: DailyStat[];
 };
 
 const EMPTY_STATS: DashboardStats = {
@@ -63,16 +72,21 @@ const EMPTY_STATS: DashboardStats = {
   month_orders: 0,
   month_revenue: 0,
   conversion_rate: 0,
+  daily: [],
 };
 
 function getActiveMerchantCookie(): string | null {
   if (typeof document === 'undefined') return null;
+
   const cookie = document.cookie
     .split(';')
     .map((item) => item.trim())
     .find((item) => item.startsWith('active_merchant_id='));
+
   if (!cookie) return null;
+
   const value = cookie.slice('active_merchant_id='.length);
+
   try {
     return decodeURIComponent(value);
   } catch {
@@ -80,46 +94,173 @@ function getActiveMerchantCookie(): string | null {
   }
 }
 
-function SalesChart({ revenue }: { revenue: number }) {
-  const points = [0.42, 0.55, 0.68, 0.62, 0.58, 0.65, 0.72, 0.85];
-  const max = Math.max(...points, 0.01);
-  const w = 320;
-  const h = 100;
-  const pad = 8;
-  const coords = points.map((p, i) => {
-    const x = pad + (i / (points.length - 1)) * (w - pad * 2);
-    const y = h - pad - (p / max) * (h - pad * 2);
-    return `\( {x}, \){y}`;
+function DailySalesChart({ daily }: { daily: DailyStat[] }) {
+  const entries = Array.isArray(daily)
+    ? daily.filter((item) => item && typeof item.date === 'string')
+    : [];
+
+  const values = entries.map((item) => Number(item.revenue || 0));
+
+  if (entries.length === 0) {
+    return (
+      <div className="mt-4 rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center">
+        <p className="text-sm font-medium text-slate-500">
+          Daily sales history will appear here.
+        </p>
+        <p className="mt-1 text-xs text-slate-400">
+          Sales activity will be displayed as it is recorded.
+        </p>
+      </div>
+    );
+  }
+
+  const w = 700;
+  const h = 180;
+  const padX = 12;
+  const padTop = 20;
+  const padBottom = 30;
+
+  const maxValue = Math.max(...values, 1);
+  const chartHeight = h - padTop - padBottom;
+  const chartWidth = w - padX * 2;
+
+  const coords = values.map((value, i) => {
+    const x =
+      entries.length === 1
+        ? w / 2
+        : padX + (i / (entries.length - 1)) * chartWidth;
+
+    const y = h - padBottom - (value / maxValue) * chartHeight;
+
+    return { x, y, value };
   });
-  const path = `M ${coords.join(' L ')}`;
-  const area = `${path} L \( {w - pad}, \){h - pad} L \( {pad}, \){h - pad} Z`;
-  const dates = ['Nov 22', 'Nov 23', 'Nov 24', 'Nov 25', 'Nov 26', 'Nov 27', 'Nov 28'];
+
+  const path = coords
+    .map((point, i) => `${i === 0 ? 'M' : 'L'} ${point.x} ${point.y}`)
+    .join(' ');
+
+  const area =
+    entries.length > 1
+      ? `${path} L ${coords[coords.length - 1].x} ${
+          h - padBottom
+        } L ${coords[0].x} ${h - padBottom} Z`
+      : '';
+
+  const labelIndices = Array.from(
+    new Set([
+      0,
+      Math.floor((entries.length - 1) / 4),
+      Math.floor((entries.length - 1) / 2),
+      Math.floor(((entries.length - 1) * 3) / 4),
+      entries.length - 1,
+    ])
+  );
+
+  function formatDate(value: string) {
+    const parsed = new Date(`${value}T00:00:00`);
+
+    if (Number.isNaN(parsed.getTime())) return value;
+
+    return parsed.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+    });
+  }
 
   return (
-    <div className="relative mt-3">
-      <svg viewBox={`0 0 ${w} ${h}`} className="h-24 w-full" preserveAspectRatio="none">
-        <defs>
-          <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#7c3aed" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path d={area} fill="url(#salesGrad)" />
-        <path d={path} fill="none" stroke="#7c3aed" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-        {coords.map((c, i) => {
-          const [x, y] = c.split(',').map(Number);
-          return (
-            <circle key={i} cx={x} cy={y} r={i === coords.length - 1 ? 4.5 : 3} fill="#7c3aed" stroke="white" strokeWidth="2" />
-          );
-        })}
-      </svg>
-      <div className="absolute right-0 top-0 rounded-md bg-purple-600 px-2 py-0.5 text-[10px] font-bold text-white">
-        {formatCurrency(revenue)}
+    <div className="mt-4">
+      <div className="mb-2 flex items-center justify-between">
+        <p className="text-xs font-semibold text-slate-600">
+          Daily sales performance
+        </p>
+        <span className="text-[10px] text-slate-400">
+          {entries.length} recorded days
+        </span>
       </div>
-      <div className="mt-0.5 flex justify-between px-0.5 text-[9px] text-slate-400">
-        {dates.map((d) => (
-          <span key={d}>{d}</span>
-        ))}
+
+      <div className="w-full overflow-hidden">
+        <svg
+          viewBox={`0 0 ${w} ${h}`}
+          className="h-40 w-full"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="Daily revenue chart"
+        >
+          {[0, 0.5, 1].map((fraction) => {
+            const y = padTop + fraction * chartHeight;
+
+            return (
+              <line
+                key={fraction}
+                x1={padX}
+                x2={w - padX}
+                y1={y}
+                y2={y}
+                stroke="currentColor"
+                strokeOpacity="0.08"
+                strokeDasharray="4 4"
+              />
+            );
+          })}
+
+          <defs>
+            <linearGradient
+              id="realSalesGradient"
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="1"
+            >
+              <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.2" />
+              <stop offset="100%" stopColor="#7c3aed" stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+
+          {area && <path d={area} fill="url(#realSalesGradient)" />}
+
+          {entries.length > 1 && (
+            <path
+              d={path}
+              fill="none"
+              stroke="#7c3aed"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+
+          {coords.map((point, i) => (
+            <circle
+              key={entries[i].date}
+              cx={point.x}
+              cy={point.y}
+              r={entries.length === 1 ? 5 : 3}
+              fill="#7c3aed"
+              stroke="white"
+              strokeWidth="1.5"
+            />
+          ))}
+
+          {labelIndices.map((index) => (
+            <text
+              key={index}
+              x={coords[index].x}
+              y={h - 8}
+              textAnchor={
+                index === 0
+                  ? 'start'
+                  : index === entries.length - 1
+                    ? 'end'
+                    : 'middle'
+              }
+              fontSize="11"
+              fill="currentColor"
+              opacity="0.6"
+            >
+              {formatDate(entries[index].date)}
+            </text>
+          ))}
+        </svg>
       </div>
     </div>
   );
@@ -139,6 +280,7 @@ export default function DashboardHome() {
 
     async function loadDashboard() {
       const supabase = createClient();
+
       setLoading(true);
       setMerchant(null);
       setStats(EMPTY_STATS);
@@ -152,12 +294,14 @@ export default function DashboardHome() {
 
         if (cancelled) return;
         if (authError) throw authError;
+
         if (!user) {
           setLoading(false);
           return;
         }
 
         const cookieId = getActiveMerchantCookie();
+
         const { data: merchants, error: merchantsError } = await supabase
           .from('merchants')
           .select('*')
@@ -168,6 +312,7 @@ export default function DashboardHome() {
         if (merchantsError) throw merchantsError;
 
         const merchantList = merchants || [];
+
         const active =
           merchantList.find((item: Merchant) => item.id === cookieId) ||
           merchantList[0] ||
@@ -182,7 +327,9 @@ export default function DashboardHome() {
 
         try {
           setSetupGuidesDismissed(
-            localStorage.getItem(`orz_dashboard_guides_dismissed_${active.id}`) === '1'
+            localStorage.getItem(
+              `orz_dashboard_guides_dismissed_${active.id}`
+            ) === '1'
           );
         } catch {
           setSetupGuidesDismissed(false);
@@ -196,6 +343,7 @@ export default function DashboardHome() {
             .from('products')
             .select('id', { count: 'exact', head: true })
             .eq('merchant_id', active.id),
+
           supabase
             .from('store_pages')
             .select('id', { count: 'exact', head: true })
@@ -214,14 +362,32 @@ export default function DashboardHome() {
         const response = await fetch('/api/analytics', {
           cache: 'no-store',
           signal: controller.signal,
-          headers: { 'Cache-Control': 'no-cache' },
+          headers: {
+            'Cache-Control': 'no-cache',
+          },
         });
 
-        if (!response.ok) throw new Error('Unable to load dashboard analytics');
+        if (!response.ok) {
+          throw new Error('Unable to load dashboard analytics');
+        }
+
         const analytics = await response.json();
-        if (!cancelled) setStats({ ...EMPTY_STATS, ...analytics });
+
+        if (!cancelled) {
+          setStats({
+            ...EMPTY_STATS,
+            ...analytics,
+            daily: Array.isArray(analytics.daily) ? analytics.daily : [],
+          });
+        }
       } catch (error) {
-        if (cancelled || (error instanceof Error && error.name === 'AbortError')) return;
+        if (
+          cancelled ||
+          (error instanceof Error && error.name === 'AbortError')
+        ) {
+          return;
+        }
+
         console.error('Dashboard data failed to load:', error);
         setAnalyticsError(true);
       } finally {
@@ -230,6 +396,7 @@ export default function DashboardHome() {
     }
 
     void loadDashboard();
+
     return () => {
       cancelled = true;
       controller.abort();
@@ -238,18 +405,24 @@ export default function DashboardHome() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-lg p-10 text-center">
+      <div className="mx-auto w-full max-w-5xl p-10 text-center">
         <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-purple-100 border-t-purple-600" />
-        <p className="mt-4 text-sm text-slate-500">Preparing your business dashboard...</p>
+        <p className="mt-4 text-sm text-slate-500">
+          Preparing your business dashboard...
+        </p>
       </div>
     );
   }
 
   if (!merchant) {
     return (
-      <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center">
-        <h2 className="font-bold text-slate-900">Your merchant account could not be loaded.</h2>
-        <p className="mt-2 text-sm text-slate-500">Please sign in again or select your store.</p>
+      <div className="mx-auto w-full max-w-5xl rounded-2xl border border-slate-200 bg-white p-8 text-center">
+        <h2 className="font-bold text-slate-900">
+          Your merchant account could not be loaded.
+        </h2>
+        <p className="mt-2 text-sm text-slate-500">
+          Please sign in again or select your store.
+        </p>
       </div>
     );
   }
@@ -268,7 +441,8 @@ export default function DashboardHome() {
   const hasLocation = !!(
     (merchant.business_state && merchant.business_state.trim()) ||
     (merchant.business_address && merchant.business_address.trim()) ||
-    (Array.isArray(merchant.business_locations) && merchant.business_locations.length > 0)
+    (Array.isArray(merchant.business_locations) &&
+      merchant.business_locations.length > 0)
   );
 
   const isVerified = !!merchant.is_verified && hasLocation;
@@ -341,80 +515,121 @@ export default function DashboardHome() {
     },
   ];
 
-  const doneCount = setupSteps.filter((s) => s.done).length;
+  const doneCount = setupSteps.filter((step) => step.done).length;
   const totalSteps = setupSteps.length;
   const progressPct = Math.round((doneCount / totalSteps) * 100);
-  const nextStep = setupSteps.find((s) => !s.done) || null;
+  const nextStep = setupSteps.find((step) => !step.done) || null;
   const setupComplete = !nextStep;
 
-  const visitorsUp = 12;
-  const ordersUp = 18;
-  const salesUp = 22;
-  const convUp = 0.5;
-
   const quickActions = [
-    { href: '/dashboard/products/add', icon: '📦', label: 'Add Product', bg: 'bg-violet-100', iconBg: 'bg-violet-500' },
-    { href: '/dashboard/orders', icon: '🛒', label: 'Manage Orders', bg: 'bg-orange-50', iconBg: 'bg-orange-400' },
-    { href: '/dashboard/settings/shipping', icon: '🚚', label: 'Delivery Zones', bg: 'bg-emerald-50', iconBg: 'bg-emerald-500' },
-    { href: '/invite/join', icon: '🎁', label: 'Invite & Earn', bg: 'bg-amber-50', iconBg: 'bg-amber-400' },
-    { href: '/dashboard/settings/marketplace', icon: '🏪', label: 'Marketplace', bg: 'bg-indigo-50', iconBg: 'bg-indigo-500' },
+    {
+      href: '/dashboard/products/add',
+      icon: '📦',
+      label: 'Add Product',
+      bg: 'bg-violet-100',
+      iconBg: 'bg-violet-500',
+    },
+    {
+      href: '/dashboard/orders',
+      icon: '🛒',
+      label: 'Manage Orders',
+      bg: 'bg-orange-50',
+      iconBg: 'bg-orange-400',
+    },
+    {
+      href: '/dashboard/settings/shipping',
+      icon: '🚚',
+      label: 'Delivery Zones',
+      bg: 'bg-emerald-50',
+      iconBg: 'bg-emerald-500',
+    },
+    {
+      href: '/invite/join',
+      icon: '🎁',
+      label: 'Invite & Earn',
+      bg: 'bg-amber-50',
+      iconBg: 'bg-amber-400',
+    },
+    {
+      href: '/dashboard/settings/marketplace',
+      icon: '🏪',
+      label: 'Marketplace',
+      bg: 'bg-indigo-50',
+      iconBg: 'bg-indigo-500',
+    },
   ];
-return (
-    <div className="mx-auto max-w-lg space-y-3 pb-24">
-      {/* COMPACT WELCOME */}
-      <section className="flex items-center gap-2.5 rounded-2xl bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-100">
-        <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-purple-50 text-lg">
+
+  return (
+    <div className="mx-auto w-full max-w-5xl space-y-4 pb-24">
+      {/* WELCOME */}
+      <section className="flex items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-100">
+        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-purple-50 text-xl">
           🏪
           <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-green-500 text-[8px] text-white ring-2 ring-white">
             ✓
           </span>
         </div>
+
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[11px] text-slate-400">Welcome,</span>
-            <h1 className="truncate text-sm font-extrabold text-slate-900">
+          <div className="flex flex-wrap items-baseline gap-1.5">
+            <span className="text-xs text-slate-400">Welcome back,</span>
+            <h1 className="truncate text-base font-extrabold text-slate-900">
               {(merchant.store_name || 'Your Store').toUpperCase()}
             </h1>
           </div>
-          <p className="truncate text-[11px] text-slate-500">
-            <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${merchant.is_active !== false ? 'bg-green-500' : 'bg-slate-400'}`} />
-            {merchant.is_active !== false ? 'Active on marketplace' : 'Not fully active'}
+
+          <p className="text-xs text-slate-500">
+            <span
+              className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${
+                merchant.is_active !== false
+                  ? 'bg-green-500'
+                  : 'bg-slate-400'
+              }`}
+            />
+            {merchant.is_active !== false
+              ? 'Your store is active'
+              : 'Your store is not fully active'}
           </p>
         </div>
+
         <Link
           href={storeUrl}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-[11px] font-bold text-purple-700"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-3 py-2 text-xs font-bold text-purple-700"
         >
-          ↗ View
+          ↗ View Store
         </Link>
       </section>
 
-      {/* PROGRESSIVE NEXT STEP ONLY */}
+      {/* SETUP PROGRESS */}
       {!setupGuidesDismissed && !setupComplete && nextStep && (
-        <section className="rounded-2xl bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-100">
+        <section className="rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-100">
           <div className="mb-2 flex items-center gap-2">
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+            <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-500 transition-all duration-500"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
-            <span className="shrink-0 text-[10px] font-semibold text-slate-400">
+
+            <span className="shrink-0 text-xs font-semibold text-slate-400">
               {doneCount}/{totalSteps}
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-[10px] font-bold uppercase tracking-wide text-purple-600">
                 Next step
               </p>
-              <p className="truncate text-sm font-bold text-slate-900">{nextStep.label}</p>
-              <p className="truncate text-[11px] text-slate-500">{nextStep.tip}</p>
+              <p className="text-sm font-bold text-slate-900">
+                {nextStep.label}
+              </p>
+              <p className="text-xs text-slate-500">{nextStep.tip}</p>
             </div>
+
             <Link
               href={nextStep.href}
-              className="shrink-0 rounded-xl bg-purple-600 px-3 py-2 text-[11px] font-bold text-white shadow-sm active:scale-95"
+              className="shrink-0 rounded-xl bg-purple-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-95"
             >
               {nextStep.cta} →
             </Link>
@@ -423,119 +638,197 @@ return (
       )}
 
       {!setupGuidesDismissed && setupComplete && (
-        <section className="flex items-center gap-2 rounded-2xl bg-green-50 px-3 py-2 ring-1 ring-green-100">
+        <section className="flex items-center gap-2 rounded-2xl bg-green-50 px-4 py-3 ring-1 ring-green-100">
           <span className="text-sm">✅</span>
-          <p className="flex-1 text-xs font-semibold text-green-800">
+          <p className="flex-1 text-sm font-semibold text-green-800">
             Store setup complete · {totalSteps}/{totalSteps}
           </p>
         </section>
       )}
 
-      {/* BUSINESS ANALYTICS */}
-      <section className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-slate-100">
-        <div className="mb-2.5 flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <span className="text-base">📊</span>
-            <h2 className="text-sm font-extrabold text-slate-900">Your Business Analytics</h2>
+      {/* REAL BUSINESS ANALYTICS */}
+      <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100 sm:p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">
+              Business Performance
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Your store&apos;s recorded activity
+            </p>
           </div>
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-600"
+
+          <Link
+            href="/dashboard/analytics"
+            className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-3 py-2 text-xs font-bold text-purple-700 hover:bg-purple-100"
           >
-            Last 30 Days
-            <span className="text-slate-400">▾</span>
-          </button>
+            More Insights →
+          </Link>
         </div>
 
         {analyticsError ? (
-          <p className="py-4 text-center text-sm text-slate-500">Analytics temporarily unavailable.</p>
+          <div className="rounded-xl bg-slate-50 p-5 text-center">
+            <p className="text-sm text-slate-500">
+              Analytics temporarily unavailable.
+            </p>
+            <Link
+              href="/dashboard/analytics"
+              className="mt-2 inline-block text-xs font-semibold text-purple-600"
+            >
+              Open analytics →
+            </Link>
+          </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-100 text-sm">👥</span>
-                <p className="mt-1.5 text-lg font-extrabold tracking-tight text-slate-900">
-                  {stats.visitors.toLocaleString()}
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {/* VISITORS */}
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-base">
+                  👥
+                </span>
+
+                <p className="mt-2 text-xl font-extrabold tracking-tight text-slate-900">
+                  {Number(stats.visitors || 0).toLocaleString()}
                 </p>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-medium text-slate-500">Visitors</span>
-                  <span className="text-[10px] font-bold text-green-600">↑ {visitorsUp}%</span>
-                </div>
+
+                <p className="text-xs font-medium text-slate-500">Visitors</p>
               </div>
 
-              <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-100 text-sm">🛍️</span>
-                <p className="mt-1.5 text-lg font-extrabold tracking-tight text-slate-900">
-                  {stats.orders.toLocaleString()}
+              {/* ORDERS */}
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-base">
+                  🛍️
+                </span>
+
+                <p className="mt-2 text-xl font-extrabold tracking-tight text-slate-900">
+                  {Number(stats.orders || 0).toLocaleString()}
                 </p>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-medium text-slate-500">Orders</span>
-                  <span className="text-[10px] font-bold text-green-600">↑ {ordersUp}%</span>
-                </div>
+
+                <p className="text-xs font-medium text-slate-500">Orders</p>
               </div>
 
-              <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-sm">₦</span>
-                <p className="mt-1.5 text-base font-extrabold tracking-tight text-slate-900">
-                  {formatCurrency(stats.revenue)}
+              {/* SALES */}
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-base">
+                  💰
+                </span>
+
+                <p className="mt-2 truncate text-lg font-extrabold tracking-tight text-slate-900">
+                  {formatCurrency(Number(stats.revenue || 0))}
                 </p>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-medium text-slate-500">Sales</span>
-                  <span className="text-[10px] font-bold text-green-600">↑ {salesUp}%</span>
-                </div>
+
+                <p className="text-xs font-medium text-slate-500">
+                  Confirmed Sales
+                </p>
               </div>
 
-              <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-100 text-sm">📈</span>
-                <p className="mt-1.5 text-lg font-extrabold tracking-tight text-slate-900">
+              {/* CONVERSION */}
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-100 text-base">
+                  📈
+                </span>
+
+                <p className="mt-2 text-xl font-extrabold tracking-tight text-slate-900">
                   {Number(stats.conversion_rate || 0).toFixed(1)}%
                 </p>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-medium text-slate-500">Conversion</span>
-                  <span className="text-[10px] font-bold text-green-600">↑ {convUp}%</span>
-                </div>
+
+                <p className="text-xs font-medium text-slate-500">
+                  Conversion Rate
+                </p>
               </div>
             </div>
 
-            <SalesChart revenue={stats.revenue} />
+            {/* DAILY CHART */}
+            <DailySalesChart daily={stats.daily || []} />
+
+            {/* DAILY / WEEK / MONTH SUMMARY */}
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-100 p-3">
+                <p className="text-xs font-medium text-slate-500">Today</p>
+                <p className="mt-1 text-lg font-bold text-slate-900">
+                  {Number(stats.today_orders || 0)} orders
+                </p>
+                <p className="mt-1 text-sm font-semibold text-purple-700">
+                  {formatCurrency(Number(stats.today_revenue || 0))}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 p-3">
+                <p className="text-xs font-medium text-slate-500">
+                  This Week
+                </p>
+                <p className="mt-1 text-lg font-bold text-slate-900">
+                  {Number(stats.week_orders || 0)} orders
+                </p>
+                <p className="mt-1 text-sm font-semibold text-purple-700">
+                  {formatCurrency(Number(stats.week_revenue || 0))}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 p-3">
+                <p className="text-xs font-medium text-slate-500">
+                  This Month
+                </p>
+                <p className="mt-1 text-lg font-bold text-slate-900">
+                  {Number(stats.month_orders || 0)} orders
+                </p>
+                <p className="mt-1 text-sm font-semibold text-purple-700">
+                  {formatCurrency(Number(stats.month_revenue || 0))}
+                </p>
+              </div>
+            </div>
           </>
         )}
       </section>
 
       {/* QUICK ACTIONS */}
-      <section>
-        <div className="mb-2 flex items-center gap-1.5">
-          <span className="text-base">⚡</span>
-          <h2 className="text-sm font-extrabold text-slate-900">Quick Actions</h2>
+      <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100">
+        <div className="mb-3 flex items-center gap-2">
+          <span className="text-lg">⚡</span>
+          <h2 className="text-sm font-extrabold text-slate-900">
+            Quick Actions
+          </h2>
         </div>
-        <div className="grid grid-cols-5 gap-1.5">
+
+        <div className="grid grid-cols-5 gap-2">
           {quickActions.map((action) => (
             <Link
               key={action.label}
               href={action.href}
-              className={`flex flex-col items-center gap-1 rounded-xl ${action.bg} p-2 text-center active:scale-95`}
+              className={`flex flex-col items-center justify-center gap-1.5 rounded-xl ${action.bg} p-2.5 text-center transition-transform active:scale-95`}
             >
-              <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${action.iconBg} text-sm text-white`}>
+              <span
+                className={`flex h-9 w-9 items-center justify-center rounded-lg ${action.iconBg} text-sm text-white`}
+              >
                 {action.icon}
               </span>
-              <span className="text-[9px] font-bold leading-tight text-slate-700">{action.label}</span>
+
+              <span className="text-[10px] font-bold leading-tight text-slate-700">
+                {action.label}
+              </span>
             </Link>
           ))}
         </div>
       </section>
 
       {/* INVITE & EARN */}
-      <section className="flex items-center gap-2.5 rounded-2xl bg-gradient-to-r from-violet-100 to-purple-50 px-3 py-2.5 ring-1 ring-violet-100">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-xl shadow-sm">
+      <section className="flex items-center gap-3 rounded-2xl bg-gradient-to-r from-violet-100 to-purple-50 px-4 py-3 ring-1 ring-violet-100">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-xl shadow-sm">
           🎁
         </div>
+
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-extrabold text-slate-900">Invite & Earn ₦1,500</p>
-          <p className="text-[11px] text-slate-500">Earn ₦1,500 per activated store.</p>
+          <p className="text-sm font-extrabold text-slate-900">
+            Invite & Earn ₦1,500
+          </p>
+          <p className="text-xs text-slate-500">
+            Earn ₦1,500 per activated store.
+          </p>
         </div>
+
         <Link
           href="/invite/join"
-          className="shrink-0 rounded-xl bg-purple-600 px-3 py-2 text-[11px] font-bold text-white"
+          className="shrink-0 rounded-xl bg-purple-600 px-3 py-2 text-xs font-bold text-white"
         >
           Get Link →
         </Link>
