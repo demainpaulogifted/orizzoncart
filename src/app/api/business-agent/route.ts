@@ -328,7 +328,6 @@ function startOfMonth() {
     1
   );
 }
-
 function buildRevenueSummary(
   orders: any[],
   fallbackCurrency: string
@@ -706,14 +705,17 @@ function buildBusinessContext(input: {
 
         stock,
 
+        // FIXED: null-safe stock comparisons.
         stock_status:
           !inventoryTracked
             ? 'not_tracked'
-            : stock <= 0 &&
+            : stock !== null &&
+                stock <= 0 &&
                 product.allow_backorders ===
                   true
               ? 'out_of_stock_backorders_allowed'
-              : stock <= 0
+              : stock !== null &&
+                  stock <= 0
                 ? 'out_of_stock'
                 : 'in_stock',
 
@@ -778,7 +780,6 @@ function buildBusinessContext(input: {
       };
     }
   );
-
   // Session analytics.
   const sessionsBySource: Record<
     string,
@@ -1289,7 +1290,6 @@ function buildBusinessContext(input: {
       ),
   };
 }
-
 export async function POST(
   request: NextRequest
 ) {
