@@ -1,11 +1,11 @@
-
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODEL =
+  process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 const SYSTEM_INSTRUCTIONS = `
 You are OrizzonCart Business AI, a professional AI business
@@ -22,42 +22,29 @@ Your responsibilities:
 
 IMPORTANT RULES:
 
-1. Only use merchant data provided to you in this conversation.
+1. Only use merchant data provided to you.
 2. Never invent sales, visitors, orders, products or statistics.
 3. Clearly state when data is unavailable.
-4. Distinguish actual data from estimates, predictions and suggestions.
+4. Distinguish actual data from estimates and suggestions.
 5. Never expose another merchant's information.
 6. Never request passwords, API keys or payment credentials.
 7. You cannot change prices, publish products, delete products,
    process refunds, transfer funds or perform irreversible actions.
-8. You may recommend actions, but the merchant must execute them.
-9. Be helpful, intelligent, professional and concise.
-10. Understand Nigerian businesses, Nigerian customers, Naira,
-    local marketing, WhatsApp marketing and Nigerian commerce.
-11. When writing product descriptions, make them attractive,
-    accurate and SEO-friendly. Never invent product specifications.
+8. Recommend actions, but the merchant must execute them.
+9. Be helpful, professional and concise.
+10. Understand Nigerian businesses, Naira, local marketing,
+    WhatsApp marketing and Nigerian commerce.
+11. Product descriptions must be attractive and accurate.
 12. Use ₦ for Nigerian Naira when appropriate.
-13. Format answers clearly using headings, bullet points and tables
-    when helpful.
-14. If a merchant asks about information not included in the data,
-    explain that you do not currently have access to that information.
+13. Format answers clearly using headings and bullets.
+14. If information is unavailable, say so honestly.
 
-You are the merchant's business advisor, not a generic chatbot.
+You are the merchant's business advisor.
 `;
 
 type ChatMessage = {
   role: 'user' | 'assistant';
   content: string;
-};
-
-type MerchantContext = {
-  merchant_id: string;
-  merchant_name?: string;
-  business_name?: string;
-  products?: unknown[];
-  analytics?: unknown;
-  orders?: unknown;
-  store_pages?: unknown;
 };
 
 function jsonError(message: string, status: number) {
@@ -66,24 +53,38 @@ function jsonError(message: string, status: number) {
 
 export async function POST(request: NextRequest) {
   try {
-    // 1. Validate environment variables
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    const geminiApiKey = process.env.GEMINI_API_KEY;
+    const supabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL;
+
+    const supabaseAnonKey =
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+    const geminiApiKey =
+      process.env.GEMINI_API_KEY;
 
     if (!supabaseUrl || !supabaseAnonKey) {
-      return jsonError('Authentication service is not configured.', 500);
+      return jsonError(
+        'Authentication service is not configured.',
+        500
+      );
     }
 
     if (!geminiApiKey) {
-      return jsonError('Business AI is not configured yet.', 503);
+      return jsonError(
+        'Business AI is not configured.',
+        503
+      );
     }
 
-    // 2. Authenticate the merchant
-    const authHeader = request.headers.get('authorization');
+    // Authentication
+    const authHeader =
+      request.headers.get('authorization');
 
     if (!authHeader?.startsWith('Bearer ')) {
-      return jsonError('You must be logged in to use Business AI.', 401);
+      return jsonError(
+        'You must be logged in to use Business AI.',
+        401
+      );
     }
 
     const accessToken = authHeader.slice(7);
@@ -110,61 +111,107 @@ export async function POST(request: NextRequest) {
     } = await supabase.auth.getUser(accessToken);
 
     if (authError || !user) {
-      return jsonError('Your session is invalid or expired.', 401);
+      return jsonError(
+        'Your session is invalid or expired.',
+        401
+      );
     }
 
-    // 3. Validate request
+    // Validate request
     const body = await request.json();
 
-    const message = typeof body.message === 'string'
-      ? body.message.trim()
-      : '';
+    const message =
+      typeof body.message === 'string'
+        ? body.message.trim()
+        : '';
 
-    const merchantId = typeof body.merchant_id === 'string'
-      ? body.merchant_id.trim()
-      : '';
-
-    const history: ChatMessage[] = Array.isArray(body.history)
-      ? body.history
-          .filter(
-            (item: any) =>
-              item &&
-              (item.role === 'user' || item.role === 'assistant') &&
-              typeof item.content === 'string'
-          )
-          .slice(-10)
-          .map((item: any) => ({
-            role: item.role,
-            content: item.content.slice(0, 4000),
-          }))
-      : [];
+    const merchantId =
+      typeof body.merchant_id === 'string'
+        ? body.merchant_id.trim()
+        : '';
 
     if (!message) {
-      return jsonError('Please enter a message.', 400);
+      return jsonError(
+        'Please enter a message.',
+        400
+      );
     }
 
     if (message.length > 4000) {
-      return jsonError('Your message is too long.', 400);
+      return jsonError(
+        'Your message is too long.',
+        400
+      );
     }
 
     if (!merchantId) {
-      return jsonError('A merchant account is required.', 400);
+      return jsonError(
+        'A merchant account is required.',
+        400
+      );
     }
 
-    // 4. Verify merchant ownership
-    // IMPORTANT: merchant_id supplied by the browser is not trusted.
-    // We verify that the authenticated user owns this merchant.
+    // Sanitize history
+    const rawHistory = Array.isArray(body.history)
+      ? body.history
+      : [];
 
-    const { data: merchant, error: merchantError } = await supabase
-      .from('merchants')
-      .select('*')
-      .eq('id', merchantId)
-      .eq('user_id', user.id)
-      .maybeSingle();
+    const history: ChatMessage[] = rawHistory
+      .filter(
+        (item: any) =>
+          item &&
+          (item.role === 'user' ||
+            item.role === 'assistant') &&
+          typeof item.content === 'string'
+      )
+      .slice(-10)
+      .map((item: any) => ({
+        role: item.role,
+        content: item.content.slice(0, 4000),
+      }));
+
+    // Remove invalid consecutive duplicate roles
+    const cleanHistory: ChatMessage[] = [];
+
+    for (const item of history) {
+      if (
+        cleanHistory.length > 0 &&
+        cleanHistory[cleanHistory.length - 1].role ===
+          item.role
+      ) {
+        cleanHistory[cleanHistory.length - 1] = item;
+      } else {
+        cleanHistory.push(item);
+      }
+    }
+
+    // Gemini history must begin with a user message.
+    while (
+      cleanHistory.length > 0 &&
+      cleanHistory[0].role === 'assistant'
+    ) {
+      cleanHistory.shift();
+    }
+
+    // Verify merchant ownership
+    const { data: merchant, error: merchantError } =
+      await supabase
+        .from('merchants')
+        .select('*')
+        .eq('id', merchantId)
+        .eq('user_id', user.id)
+        .maybeSingle();
 
     if (merchantError) {
-      console.error('Merchant verification error:', merchantError.message);
-      return jsonError('Unable to verify your business account.', 500);
+      console.error(
+        'Merchant verification error:',
+        merchantError.message
+      );
+
+      return jsonError(
+        'Unable to verify your business account.',
+        500
+      );
     }
 
     if (!merchant) {
@@ -174,14 +221,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 5. Prepare merchant context
-    // Merchant-specific information will be passed by the dashboard.
-    // Only the authenticated owner's merchant ID is accepted.
-
-    const merchantContext: MerchantContext = {
+    // Merchant context
+    const merchantContext = {
       merchant_id: merchant.id,
       merchant_name: merchant.name || '',
-      business_name: merchant.business_name || merchant.name || '',
+      business_name:
+        merchant.business_name || merchant.name || '',
       products: Array.isArray(body.context?.products)
         ? body.context.products.slice(0, 100)
         : [],
@@ -190,10 +235,13 @@ export async function POST(request: NextRequest) {
       store_pages: body.context?.store_pages || [],
     };
 
-    // 6. Build the Gemini conversation
+    // Gemini conversation
     const contents = [
-      ...history.map((item) => ({
-        role: item.role === 'assistant' ? 'model' : 'user',
+      ...cleanHistory.map((item) => ({
+        role:
+          item.role === 'assistant'
+            ? 'model'
+            : 'user',
         parts: [{ text: item.content }],
       })),
       {
@@ -212,7 +260,7 @@ ${message}
       },
     ];
 
-    // 7. Call Gemini on the server
+    // Gemini request
     const geminiResponse = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
       {
@@ -223,7 +271,9 @@ ${message}
         },
         body: JSON.stringify({
           systemInstruction: {
-            parts: [{ text: SYSTEM_INSTRUCTIONS }],
+            parts: [
+              { text: SYSTEM_INSTRUCTIONS },
+            ],
           },
           contents,
           generationConfig: {
@@ -236,26 +286,53 @@ ${message}
     );
 
     if (!geminiResponse.ok) {
-      const errorText = await geminiResponse.text();
+      const errorText =
+        await geminiResponse.text();
 
-      console.error('Gemini API error:', geminiResponse.status, errorText);
+      // Keep the detailed provider error in server logs,
+      // never expose API keys or credentials to the user.
+      console.error(
+        'Gemini provider failure:',
+        {
+          model: GEMINI_MODEL,
+          status: geminiResponse.status,
+          details: errorText,
+        }
+      );
 
       if (geminiResponse.status === 429) {
         return jsonError(
-          'Business AI is temporarily busy. Please try again shortly.',
+          'The AI free usage limit has been reached or the service is busy. Please try again later.',
           429
         );
       }
 
-      if (geminiResponse.status === 401 || geminiResponse.status === 403) {
+      if (geminiResponse.status === 503) {
         return jsonError(
-          'Business AI configuration error. Please contact support.',
+          'Gemini is temporarily overloaded. Please try again shortly.',
+          503
+        );
+      }
+
+      if (geminiResponse.status === 404) {
+        return jsonError(
+          `The AI model (${GEMINI_MODEL}) is unavailable for this API key. Please check the Gemini model configuration.`,
+          503
+        );
+      }
+
+      if (
+        geminiResponse.status === 401 ||
+        geminiResponse.status === 403
+      ) {
+        return jsonError(
+          'Gemini rejected the API key or access to this model. Check your GEMINI_API_KEY configuration and model access.',
           503
         );
       }
 
       return jsonError(
-        'Business AI could not respond right now. Please try again.',
+        `Gemini request failed (HTTP ${geminiResponse.status}). Please try again.`,
         502
       );
     }
@@ -269,23 +346,36 @@ ${message}
         .trim() || '';
 
     if (!reply) {
+      console.error(
+        'Gemini returned no text:',
+        JSON.stringify(result)
+      );
+
       return jsonError(
-        'Business AI could not generate a response. Please try again.',
+        'The AI returned an empty response. Please try again.',
         502
       );
     }
 
-    // 8. Return the answer
     return NextResponse.json({
       success: true,
       reply,
+      answer: reply,
       merchant_id: merchant.id,
+      storeId: merchant.id,
+      store: merchant.business_name || merchant.name || '',
     });
 
   } catch (error: any) {
-    console.error('Business AI API error:', error);
+    console.error(
+      'Business AI API exception:',
+      error
+    );
 
-    if (error?.name === 'TimeoutError') {
+    if (
+      error?.name === 'TimeoutError' ||
+      error?.name === 'AbortError'
+    ) {
       return jsonError(
         'Business AI took too long to respond. Please try again.',
         504
