@@ -3,18 +3,56 @@ import { createClient as createAdminClient } from '@/lib/supabase/admin';
 
 export async function GET(request: NextRequest) {
   const slug = request.nextUrl.searchParams.get('slug');
-  if (!slug) return NextResponse.json({ error: 'slug required' }, { status: 400 });
+
+  if (!slug) {
+    return NextResponse.json(
+      { error: 'slug required' },
+      { status: 400 }
+    );
+  }
 
   const admin = createAdminClient();
+
   const { data: merchant } = await admin
     .from('merchants')
-    .select('id, is_active, is_verified, is_on_marketplace, cart_status, checkout_status, payment_receiving_status, maintenance_expires_at, shipping_mode, shipping_flat_fee, shipping_pickup_address, shipping_offer_delivery, shipping_offer_pickup, shipping_offer_local, shipping_local_label')
+    .select(
+      'id, is_active, is_verified, is_on_marketplace, cart_status, checkout_status, payment_receiving_status, maintenance_expires_at, shipping_mode, shipping_flat_fee, shipping_pickup_address, shipping_offer_delivery, shipping_offer_pickup, shipping_offer_local, shipping_local_label'
+    )
     .eq('store_slug', slug)
     .single();
 
-  if (!merchant) return NextResponse.json({ error: 'Store not found' }, { status: 404 });
+  if (!merchant) {
+    return NextResponse.json(
+      { error: 'Store not found' },
+      { status: 404 }
+    );
+  }
 
-  const expired = merchant.maintenance_expires_at && new Date(merchant.maintenance_expires_at) < new Date();
+  // Load the merchant's delivery zones
+  const { data: zones, error: zonesError } = await admin
+    .from('shipping_zones')
+    .select(
+      'id, zone_name, states, flat_fee, free_shipping_threshold, is_default'
+    )
+    .eq('merchant_id', merchant.id)
+    .order('created_at', { ascending: true });
+
+  if (zonesError) {
+    console.error(
+      'Could not load merchant shipping zones:',
+      zonesError
+    );
+
+    return NextResponse.json(
+      { error: 'Could not load store delivery options.' },
+      { status: 500 }
+    );
+  }
+
+  const expired =
+    merchant.maintenance_expires_at &&
+    new Date(merchant.maintenance_expires_at) < new Date();
+
   const showcase =
     merchant.is_active !== true ||
     merchant.is_verified !== true ||
@@ -26,7 +64,9 @@ export async function GET(request: NextRequest) {
 
   const { data: products } = await admin
     .from('products')
-    .select('id, name, price, description, images, is_digital, category')
+    .select(
+      'id, name, price, description, images, is_digital, category'
+    )
     .eq('merchant_id', merchant.id)
     .eq('is_active', true)
     .order('created_at', { ascending: false });
@@ -35,16 +75,23 @@ export async function GET(request: NextRequest) {
     products: products || [],
     showcase,
     shipping: {
-      // legacy fields (old checkout compat)
+      // Legacy fields (old checkout compatibility)
       mode: merchant.shipping_mode || 'FLAT',
       flat_fee: merchant.shipping_flat_fee ?? 2500,
-      pickup_address: merchant.shipping_pickup_address || '',
-      // new customer-choice offers
+      pickup_address:
+        merchant.shipping_pickup_address || '',
+
+      // Merchant delivery options
       delivery: merchant.shipping_offer_delivery !== false,
       delivery_fee: merchant.shipping_flat_fee ?? 2500,
       pickup: merchant.shipping_offer_pickup === true,
       local: merchant.shipping_offer_local === true,
-      local_label: merchant.shipping_local_label || 'Neighbourhood — free delivery',
+      local_label:
+        merchant.shipping_local_label ||
+        'Neighbourhood — free delivery',
+
+      // NEW: Merchant delivery zones
+      zones: zones || [],
     },
   });
 }
