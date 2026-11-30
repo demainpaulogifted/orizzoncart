@@ -1,9 +1,15 @@
-
 'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
+import {
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+
 import {
   getSharedCart,
   removeSharedCartItem,
@@ -22,23 +28,45 @@ type OrderInfo = {
   store_name: string;
   store_slug: string;
   customer_name: string;
+  subtotal: number;
+  shipping_cost: number;
   total_amount: number;
   tracking_number: string | null;
+
+  shipping_method: string;
+  shipping_method_label: string;
+  delivery_zone_name: string | null;
+  delivery_fee: number;
+
+  shipping_address: any;
+  pickup_address: string | null;
+  local_delivery_label: string | null;
+
   items: OrderItem[];
   digital_files: { name: string; url: string }[];
 };
 
 function CheckoutSuccessContent() {
   const searchParams = useSearchParams();
+
   const orderId = searchParams.get('order');
   const reference = searchParams.get('reference');
 
-  const [info, setInfo] = useState<OrderInfo | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const [info, setInfo] =
+    useState<OrderInfo | null>(null);
 
-  // Prevent repeated cleanup while this page remains mounted.
-  const processedOrder = useRef<string | null>(null);
-  const processingOrder = useRef<string | null>(null);
+  const [loadError, setLoadError] =
+    useState(false);
+
+  const processedOrder =
+    useRef<string | null>(null);
+
+  const processingOrder =
+    useRef<string | null>(null);
+
+  // ==========================================
+  // LOAD ORDER
+  // ==========================================
 
   useEffect(() => {
     if (!orderId) return;
@@ -58,9 +86,10 @@ function CheckoutSuccessContent() {
           url.searchParams.set('ref', reference);
         }
 
-        const response = await fetch(url.toString(), {
-          cache: 'no-store',
-        });
+        const response = await fetch(
+          url.toString(),
+          { cache: 'no-store' }
+        );
 
         if (!response.ok) {
           throw new Error(
@@ -70,13 +99,17 @@ function CheckoutSuccessContent() {
           );
         }
 
-        const data = (await response.json()) as OrderInfo;
+        const data =
+          (await response.json()) as OrderInfo;
 
         if (!cancelled) {
           setInfo(data);
         }
       } catch (error) {
-        console.error('Could not load confirmed order:', error);
+        console.error(
+          'Could not load confirmed order:',
+          error
+        );
 
         if (!cancelled) {
           setLoadError(true);
@@ -91,6 +124,10 @@ function CheckoutSuccessContent() {
     };
   }, [orderId, reference]);
 
+  // ==========================================
+  // REMOVE PURCHASED ITEMS FROM CART
+  // ==========================================
+
   useEffect(() => {
     if (
       !orderId ||
@@ -103,6 +140,7 @@ function CheckoutSuccessContent() {
     }
 
     let cancelled = false;
+
     processingOrder.current = orderId;
 
     const clearPurchasedQuantities = async () => {
@@ -112,13 +150,18 @@ function CheckoutSuccessContent() {
         for (const orderedItem of info.items) {
           if (cancelled) return;
 
-          const productId = String(orderedItem.product_id || '');
+          const productId = String(
+            orderedItem.product_id || ''
+          );
+
           const orderedQuantity = Math.max(
             0,
             Number(orderedItem.quantity) || 0
           );
 
-          if (!productId || orderedQuantity <= 0) continue;
+          if (!productId || orderedQuantity <= 0) {
+            continue;
+          }
 
           const cartItem = cartItems.find(
             (item) =>
@@ -132,16 +175,18 @@ function CheckoutSuccessContent() {
             cartItem.quantity - orderedQuantity;
 
           if (remainingQuantity > 0) {
-            cartItems = await updateSharedCartItem(
-              cartItem.merchant_id,
-              cartItem.product_id,
-              remainingQuantity
-            );
+            cartItems =
+              await updateSharedCartItem(
+                cartItem.merchant_id,
+                cartItem.product_id,
+                remainingQuantity
+              );
           } else {
-            cartItems = await removeSharedCartItem(
-              cartItem.merchant_id,
-              cartItem.product_id
-            );
+            cartItems =
+              await removeSharedCartItem(
+                cartItem.merchant_id,
+                cartItem.product_id
+              );
           }
         }
 
@@ -154,7 +199,9 @@ function CheckoutSuccessContent() {
           error
         );
       } finally {
-        if (processingOrder.current === orderId) {
+        if (
+          processingOrder.current === orderId
+        ) {
           processingOrder.current = null;
         }
       }
@@ -167,10 +214,16 @@ function CheckoutSuccessContent() {
     };
   }, [orderId, info]);
 
+  // ==========================================
+  // LOADING / ERROR
+  // ==========================================
+
   if (!orderId) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4">
-        <p className="text-gray-600 font-bold">Order not found.</p>
+        <p className="text-gray-600 font-bold">
+          Order not found.
+        </p>
       </div>
     );
   }
@@ -182,9 +235,12 @@ function CheckoutSuccessContent() {
           <p className="text-lg font-bold text-gray-900">
             We could not confirm your order yet.
           </p>
+
           <p className="mt-2 text-sm text-gray-600">
-            Please check your payment status before trying to pay again.
+            Please check your payment status before
+            trying to pay again.
           </p>
+
           <button
             type="button"
             onClick={() => window.location.reload()}
@@ -202,6 +258,7 @@ function CheckoutSuccessContent() {
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-purple-600 mx-auto" />
+
           <p className="mt-4 text-gray-600">
             Confirming your order...
           </p>
@@ -210,20 +267,79 @@ function CheckoutSuccessContent() {
     );
   }
 
+  // ==========================================
+  // SHIPPING DISPLAY
+  // ==========================================
+
+  const shippingAddress =
+    typeof info.shipping_address === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(info.shipping_address);
+          } catch {
+            return {};
+          }
+        })()
+      : info.shipping_address || {};
+
+  const methodLabel =
+    info.shipping_method_label ||
+    'Standard delivery';
+
+  const deliveryZone =
+    info.delivery_zone_name ||
+    methodLabel;
+
+  const isPickup =
+    info.shipping_method === 'PICKUP';
+
+  const isDigital =
+    info.shipping_method === 'DIGITAL';
+
+  const isLocal =
+    info.shipping_method === 'LOCAL' ||
+    /neigh/i.test(info.shipping_method || '');
+
+  const addressText = [
+    shippingAddress.address_line1,
+    shippingAddress.address_line2,
+    shippingAddress.city,
+    shippingAddress.state,
+    shippingAddress.country,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const trackingURL = info.tracking_number
+    ? `/track-order?code=${encodeURIComponent(info.tracking_number)}`
+    : `/track-order?code=${encodeURIComponent(info.order_number)}`;
+
+  // ==========================================
+  // PAGE
+  // ==========================================
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-purple-50 to-blue-50 py-12 px-4">
-      <div className="max-w-2xl mx-auto bg-white rounded-3xl shadow-2xl p-8 text-center">
-        <div className="text-6xl mb-4">🎉</div>
+      <div className="max-w-2xl mx-auto bg-white rounded-3xl shadow-2xl p-8">
 
-        <h1 className="text-3xl font-extrabold text-gray-900 mb-2">
-          Payment Successful!
-        </h1>
+        {/* Success Header */}
+        <div className="text-center">
+          <div className="text-6xl mb-4">
+            🎉
+          </div>
 
-        <p className="text-gray-600 mb-6">
-          Thank you for your purchase from {info.store_name}
-        </p>
+          <h1 className="text-3xl font-extrabold text-gray-900 mb-2">
+            Payment Successful!
+          </h1>
 
-        <div className="bg-gray-50 rounded-2xl p-6 mb-6 text-left">
+          <p className="text-gray-600 mb-6">
+            Thank you for your purchase from{' '}
+            <strong>{info.store_name}</strong>
+          </p>
+        </div>
+
+        {/* Order Summary */}
+        <div className="bg-gray-50 rounded-2xl p-6 mb-6">
           <p className="text-sm font-bold text-gray-500 uppercase mb-3">
             Order #{info.order_number}
           </p>
@@ -237,14 +353,32 @@ function CheckoutSuccessContent() {
                 <span className="text-gray-700">
                   {item.name} × {item.quantity}
                 </span>
+
                 <span className="font-bold whitespace-nowrap">
                   ₦{Number(item.total).toLocaleString('en-NG')}
                 </span>
               </div>
             ))}
 
+            <div className="border-t pt-2 mt-2 flex justify-between gap-4">
+              <span>Subtotal</span>
+
+              <span className="font-bold">
+                ₦{Number(info.subtotal || 0).toLocaleString('en-NG')}
+              </span>
+            </div>
+
+            <div className="flex justify-between gap-4">
+              <span>Delivery Fee</span>
+
+              <span className="font-bold">
+                ₦{Number(info.delivery_fee || 0).toLocaleString('en-NG')}
+              </span>
+            </div>
+
             <div className="border-t pt-2 mt-2 flex justify-between gap-4 font-extrabold text-lg">
               <span>Total</span>
+
               <span>
                 ₦{Number(info.total_amount).toLocaleString('en-NG')}
               </span>
@@ -252,6 +386,88 @@ function CheckoutSuccessContent() {
           </div>
         </div>
 
+        {/* Delivery Information */}
+        <div className="bg-purple-50 border border-purple-200 rounded-2xl p-5 mb-6 text-left">
+          <h2 className="font-bold text-purple-900 mb-3">
+            🚚 Delivery Information
+          </h2>
+
+          <div className="space-y-2 text-sm">
+            <div className="flex justify-between gap-3">
+              <span className="text-gray-600">
+                Method
+              </span>
+
+              <span className="font-bold text-right">
+                {methodLabel}
+              </span>
+            </div>
+
+            <div className="flex justify-between gap-3">
+              <span className="text-gray-600">
+                Zone
+              </span>
+
+              <span className="font-bold text-right">
+                {deliveryZone}
+              </span>
+            </div>
+
+            {!isPickup &&
+              !isDigital &&
+              addressText && (
+                <div>
+                  <p className="text-gray-600">
+                    Delivery Address
+                  </p>
+
+                  <p className="font-bold mt-1">
+                    {addressText}
+                  </p>
+                </div>
+              )}
+
+            {isPickup && (
+              <div>
+                <p className="text-gray-600">
+                  Pickup Location
+                </p>
+
+                <p className="font-bold mt-1">
+                  {info.pickup_address ||
+                    shippingAddress.pickup_address ||
+                    'Please contact the seller for pickup details.'}
+                </p>
+              </div>
+            )}
+
+            {isLocal && info.local_delivery_label && (
+              <p className="font-semibold">
+                {info.local_delivery_label}
+              </p>
+            )}
+
+            {isDigital && (
+              <p className="text-gray-600">
+                Your digital products are available below.
+              </p>
+            )}
+
+            {info.tracking_number && (
+              <div className="border-t pt-2">
+                <p className="text-gray-600">
+                  Tracking Number
+                </p>
+
+                <p className="font-mono font-bold mt-1">
+                  {info.tracking_number}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Digital Products */}
         {info.digital_files?.length > 0 && (
           <div className="bg-purple-50 border border-purple-200 rounded-2xl p-6 mb-6 text-left">
             <p className="font-bold text-purple-900 mb-3">
@@ -267,8 +483,13 @@ function CheckoutSuccessContent() {
                   rel="noopener noreferrer"
                   className="flex items-center justify-between gap-3 bg-purple-600 text-white py-3 px-4 rounded-xl font-bold hover:bg-purple-700"
                 >
-                  <span className="truncate">📄 {file.name}</span>
-                  <span className="text-xs shrink-0">DOWNLOAD ↓</span>
+                  <span className="truncate">
+                    📄 {file.name}
+                  </span>
+
+                  <span className="text-xs shrink-0">
+                    DOWNLOAD ↓
+                  </span>
                 </a>
               ))}
             </div>
@@ -279,24 +500,25 @@ function CheckoutSuccessContent() {
           </div>
         )}
 
+        {/* Buttons */}
         <div className="space-y-3">
           <Link
-            href={`/track-order?order=${encodeURIComponent(orderId)}`}
-            className="block bg-gray-900 text-white py-3.5 rounded-xl font-bold hover:bg-gray-800"
+            href={trackingURL}
+            className="block bg-gray-900 text-white py-3.5 rounded-xl font-bold hover:bg-gray-800 text-center"
           >
             📦 Track Your Order
           </Link>
 
           <Link
             href="/marketplace"
-            className="block text-purple-600 font-bold hover:underline"
+            className="block text-purple-600 font-bold hover:underline text-center"
           >
             Continue Shopping
           </Link>
 
           <Link
             href="/marketplace/cart"
-            className="block text-sm text-gray-600 font-bold hover:underline"
+            className="block text-sm text-gray-600 font-bold hover:underline text-center"
           >
             View Remaining Cart Items
           </Link>
@@ -313,7 +535,10 @@ export default function CheckoutSuccessPage() {
         <div className="min-h-screen flex items-center justify-center">
           <div className="text-center">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-purple-600 mx-auto" />
-            <p className="mt-4 text-gray-600">Loading...</p>
+
+            <p className="mt-4 text-gray-600">
+              Loading...
+            </p>
           </div>
         </div>
       }
