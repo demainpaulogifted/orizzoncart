@@ -2,7 +2,11 @@ import webpush from 'web-push';
 import { Resend } from 'resend';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 
-const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://orizzoncart.com.ng').replace(/\/$/, '');
+const APP_URL = (
+  process.env.NEXT_PUBLIC_APP_URL ||
+  'https://orizzoncart.com.ng'
+).replace(/\/$/, '');
+
 const FROM_EMAIL = 'OrizzonCart <noreply@orizzoncart.com.ng>';
 const LOGO_URL = `${APP_URL}/icon-192.png`;
 
@@ -13,22 +17,96 @@ function getResend() {
 }
 
 function formatNaira(amount: number) {
-  return `₦${Number(amount).toLocaleString('en-NG')}`;
+  return `₦${Number(amount || 0).toLocaleString('en-NG')}`;
+}
+
+function escapeHTML(value: any): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function formatAddress(address: any): string {
   if (!address) return 'Not provided';
-  if (typeof address === 'string') return address;
-  const parts = [
+
+  if (typeof address === 'string') {
+    return address;
+  }
+
+  return [
     address.address_line1,
+    address.address_line2,
     address.city,
     address.state,
     address.country || 'Nigeria',
-  ].filter(Boolean);
-  return parts.join(', ');
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
 
-// ====================== CUSTOMER EMAIL ======================
+function getShippingDetails(order: any) {
+  const address =
+    typeof order.shipping_address === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(order.shipping_address);
+          } catch {
+            return {};
+          }
+        })()
+      : order.shipping_address || {};
+
+  const method =
+    address.shipping_method || order.shipping_mode || 'DELIVERY';
+
+  const methodLabel =
+    address.shipping_method_label ||
+    (method === 'PICKUP'
+      ? 'Store pickup'
+      : method === 'LOCAL' ||
+          /neigh/i.test(method)
+        ? 'Local / neighbourhood delivery'
+        : 'Standard delivery');
+
+  const zone =
+    address.delivery_zone_name ||
+    (method === 'PICKUP'
+      ? 'Store pickup'
+      : method === 'DIGITAL'
+        ? 'Digital delivery'
+        : methodLabel);
+
+  const fee =
+    address.delivery_fee !== undefined &&
+    address.delivery_fee !== null
+      ? Number(address.delivery_fee)
+      : Number(order.shipping_cost || 0);
+
+  const pickupAddress =
+    address.pickup_address || '';
+
+  const localLabel =
+    address.local_delivery_label || '';
+
+  return {
+    address,
+    method,
+    methodLabel,
+    zone,
+    fee,
+    formattedAddress: formatAddress(address),
+    pickupAddress,
+    localLabel,
+  };
+}
+
+// ==========================================
+// CUSTOMER EMAIL
+// ==========================================
+
 function buildCustomerEmailHTML(params: {
   customerName: string;
   orderNumber: string;
@@ -38,8 +116,14 @@ function buildCustomerEmailHTML(params: {
   shippingCost: number;
   total: number;
   shippingAddress: string;
+  shippingMethod: string;
+  deliveryZone: string;
   storeName: string;
-  suggestedProducts: { name: string; price: number; url: string }[];
+  suggestedProducts: {
+    name: string;
+    price: number;
+    url: string;
+  }[];
 }) {
   const {
     customerName,
@@ -50,6 +134,8 @@ function buildCustomerEmailHTML(params: {
     shippingCost,
     total,
     shippingAddress,
+    shippingMethod,
+    deliveryZone,
     storeName,
     suggestedProducts,
   } = params;
@@ -57,153 +143,139 @@ function buildCustomerEmailHTML(params: {
   const itemsRows = items
     .map(
       (item) => `
-      <tr>
-        <td style="padding:14px 0;border-bottom:1px solid #f0f0f0;font-size:14px;color:#333;">
-          ${item.name} <span style="color:#888;">× ${item.quantity}</span>
-        </td>
-        <td style="padding:14px 0;border-bottom:1px solid #f0f0f0;text-align:right;font-size:14px;font-weight:600;color:#111;">
-          ${formatNaira(item.price * item.quantity)}
-        </td>
-      </tr>`
+        <tr>
+          <td style="padding:12px 0;border-bottom:1px solid #eee;font-size:14px;color:#333">
+            ${escapeHTML(item.name)}
+            <span style="color:#888">× ${item.quantity}</span>
+          </td>
+          <td style="padding:12px 0;border-bottom:1px solid #eee;text-align:right;font-size:14px;font-weight:600">
+            ${formatNaira(item.price * item.quantity)}
+          </td>
+        </tr>`
     )
     .join('');
 
-  const suggestedHTML =
+  const suggestionsHTML =
     suggestedProducts.length > 0
       ? `
-      <div style="margin-top:36px;padding-top:28px;border-top:1px solid #eee;">
-        <h3 style="margin:0 0 16px;font-size:16px;color:#111;font-weight:600;">You may also like from ${storeName}</h3>
-        <table width="100%" cellpadding="0" cellspacing="0">
-          ${suggestedProducts
-            .map(
-              (p) => `
-            <tr>
-              <td style="padding:10px 0;font-size:14px;">
-                <a href="\( {p.url}" style="color:#7c3aed;text-decoration:none;font-weight:500;"> \){p.name}</a>
-              </td>
-              <td style="padding:10px 0;text-align:right;font-size:14px;font-weight:600;color:#111;">
-                ${formatNaira(p.price)}
-              </td>
-            </tr>`
-            )
-            .join('')}
-        </table>
-      </div>`
+        <div style="margin-top:30px;padding-top:24px;border-top:1px solid #eee">
+          <h3 style="font-size:16px;color:#111">You may also like from ${escapeHTML(storeName)}</h3>
+          <table width="100%">
+            ${suggestedProducts
+              .map(
+                (p) => `
+                  <tr>
+                    <td style="padding:8px 0;font-size:14px">
+                      <a href="${escapeHTML(p.url)}" style="color:#7c3aed;text-decoration:none">
+                        ${escapeHTML(p.name)}
+                      </a>
+                    </td>
+                    <td style="text-align:right;font-weight:600">
+                      ${formatNaira(p.price)}
+                    </td>
+                  </tr>`
+              )
+              .join('')}
+          </table>
+        </div>`
       : '';
+
+  const trackingURL =
+    `${APP_URL}/track-order?code=${encodeURIComponent(trackingNumber)}`;
 
   return `
 <!DOCTYPE html>
 <html>
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Order Confirmation</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Order Confirmation</title>
 </head>
-<body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:40px 16px;">
-    <tr>
-      <td align="center">
-        <table width="100%" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.06);">
-          
-          <!-- Header -->
-          <tr>
-            <td style="background:linear-gradient(135deg,#7c3aed,#5b21b6);padding:32px 32px 28px;text-align:center;">
-              <img src="${LOGO_URL}" width="56" height="56" alt="OrizzonCart" style="display:block;margin:0 auto 12px;border-radius:12px;">
-              <div style="font-size:20px;font-weight:700;color:#ffffff;">OrizzonCart</div>
-              <div style="margin-top:6px;font-size:13px;color:rgba(255,255,255,0.85);">Order Confirmation</div>
-            </td>
-          </tr>
+<body style="margin:0;background:#f4f4f5;font-family:Arial,sans-serif">
+<table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 10px;background:#f4f4f5">
+<tr><td align="center">
+<table width="100%" style="max-width:560px;background:#fff;border-radius:16px;overflow:hidden">
+<tr>
+<td style="background:#7c3aed;padding:28px;text-align:center;color:white">
+<img src="${LOGO_URL}" width="52" height="52" alt="OrizzonCart" style="border-radius:12px">
+<h2 style="margin:10px 0 0">OrizzonCart</h2>
+<p style="margin:6px 0 0">Order Confirmation</p>
+</td>
+</tr>
+<tr>
+<td style="padding:28px">
+<h2 style="color:#111">Thank you, ${escapeHTML(customerName)}!</h2>
+<p style="color:#555">
+Your order from <strong>${escapeHTML(storeName)}</strong> has been confirmed.
+</p>
 
-          <!-- Body -->
-          <tr>
-            <td style="padding:36px 32px;">
-              <h1 style="margin:0 0 8px;font-size:22px;font-weight:700;color:#111;">Thank you, ${customerName}!</h1>
-              <p style="margin:0 0 28px;font-size:15px;color:#555;line-height:1.5;">
-                Your order from <strong>${storeName}</strong> has been confirmed and is being processed.
-              </p>
+<div style="background:#f9fafb;padding:16px;border-radius:10px;margin:20px 0">
+<strong>Order Number:</strong> ${escapeHTML(orderNumber)}<br>
+<strong>Tracking Number:</strong> ${escapeHTML(trackingNumber)}
+</div>
 
-              <!-- Order meta -->
-              <table width="100%" style="background:#f9fafb;border-radius:12px;margin-bottom:28px;">
-                <tr>
-                  <td style="padding:16px 20px;">
-                    <div style="font-size:11px;color:#888;text-transform:uppercase;letter-spacing:0.5px;">Order Number</div>
-                    <div style="font-size:16px;font-weight:700;color:#111;margin-top:3px;">${orderNumber}</div>
-                  </td>
-                  <td style="padding:16px 20px;text-align:right;">
-                    <div style="font-size:11px;color:#888;text-transform:uppercase;letter-spacing:0.5px;">Tracking</div>
-                    <div style="font-size:16px;font-weight:700;color:#7c3aed;margin-top:3px;">${trackingNumber}</div>
-                  </td>
-                </tr>
-              </table>
+<h3>Items Ordered</h3>
+<table width="100%" cellpadding="0" cellspacing="0">
+${itemsRows}
+</table>
 
-              <!-- Items -->
-              <h3 style="margin:0 0 12px;font-size:15px;font-weight:600;color:#111;">Items Ordered</h3>
-              <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:20px;">
-                ${itemsRows}
-              </table>
+<table width="100%" style="margin-top:18px">
+<tr>
+<td>Subtotal</td>
+<td align="right">${formatNaira(subtotal)}</td>
+</tr>
+<tr>
+<td>Delivery Fee</td>
+<td align="right">${formatNaira(shippingCost)}</td>
+</tr>
+<tr>
+<td style="padding-top:12px;border-top:1px solid #eee;font-weight:bold">Total Paid</td>
+<td align="right" style="padding-top:12px;border-top:1px solid #eee;font-weight:bold">
+${formatNaira(total)}
+</td>
+</tr>
+</table>
 
-              <!-- Totals -->
-              <table width="100%" style="margin-bottom:28px;">
-                <tr>
-                  <td style="padding:6px 0;font-size:14px;color:#666;">Subtotal</td>
-                  <td style="padding:6px 0;text-align:right;font-size:14px;color:#333;">${formatNaira(subtotal)}</td>
-                </tr>
-                <tr>
-                  <td style="padding:6px 0;font-size:14px;color:#666;">Shipping</td>
-                  <td style="padding:6px 0;text-align:right;font-size:14px;color:#333;">${formatNaira(shippingCost)}</td>
-                </tr>
-                <tr>
-                  <td style="padding:14px 0 0;font-size:16px;font-weight:700;color:#111;border-top:1px solid #eee;">Total Paid</td>
-                  <td style="padding:14px 0 0;text-align:right;font-size:16px;font-weight:700;color:#111;border-top:1px solid #eee;">${formatNaira(total)}</td>
-                </tr>
-              </table>
+<div style="background:#f9fafb;padding:16px;border-radius:10px;margin-top:24px">
+<h3 style="margin-top:0">Delivery Information</h3>
+<p><strong>Method:</strong> ${escapeHTML(shippingMethod)}</p>
+<p><strong>Zone:</strong> ${escapeHTML(deliveryZone)}</p>
+<p><strong>Address:</strong> ${escapeHTML(shippingAddress)}</p>
+</div>
 
-              <!-- Shipping -->
-              <div style="background:#f9fafb;border-radius:12px;padding:16px 20px;margin-bottom:28px;">
-                <div style="font-size:11px;color:#888;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px;">Delivery Address</div>
-                <div style="font-size:14px;color:#333;line-height:1.5;">${shippingAddress}</div>
-              </div>
+<div style="text-align:center;margin:28px 0">
+<a href="${trackingURL}" style="display:inline-block;background:#7c3aed;color:#fff;text-decoration:none;padding:14px 24px;border-radius:10px;font-weight:bold">
+Track Your Order
+</a>
+</div>
 
-              <!-- CTA -->
-              <div style="text-align:center;margin:32px 0;">
-                <a href="\( {APP_URL}/track-order?tracking= \){trackingNumber}" 
-                   style="display:inline-block;background:#7c3aed;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:14px 32px;border-radius:10px;">
-                  Track Your Order
-                </a>
-              </div>
+${suggestionsHTML}
 
-              ${suggestedHTML}
-
-              <!-- Marketplace promo -->
-              <div style="margin-top:40px;padding:24px;background:linear-gradient(135deg,#f5f3ff,#ede9fe);border-radius:12px;text-align:center;">
-                <div style="font-size:15px;font-weight:600;color:#5b21b6;margin-bottom:6px;">Discover more Nigerian stores</div>
-                <div style="font-size:13px;color:#6b7280;margin-bottom:16px;">Shop verified sellers on OrizzonCart Marketplace</div>
-                <a href="${APP_URL}/marketplace" 
-                   style="display:inline-block;background:#ffffff;color:#7c3aed;text-decoration:none;font-weight:600;font-size:13px;padding:10px 22px;border-radius:8px;border:1px solid #ddd6fe;">
-                  Explore Marketplace →
-                </a>
-              </div>
-            </td>
-          </tr>
-
-          <!-- Footer -->
-          <tr>
-            <td style="background:#fafafa;padding:24px 32px;text-align:center;border-top:1px solid #eee;">
-              <div style="font-size:12px;color:#999;line-height:1.6;">
-                This email was sent by OrizzonCart on behalf of ${storeName}.<br>
-                Need help? Visit <a href="${APP_URL}" style="color:#7c3aed;text-decoration:none;">orizzoncart.com.ng</a>
-              </div>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
+<div style="margin-top:28px;padding:20px;background:#f5f3ff;border-radius:10px;text-align:center">
+<strong>Discover more Nigerian stores</strong>
+<p>Shop verified sellers on OrizzonCart Marketplace</p>
+<a href="${APP_URL}/marketplace" style="color:#7c3aed;font-weight:bold">
+Explore Marketplace
+</a>
+</div>
+</td>
+</tr>
+<tr>
+<td style="padding:20px;text-align:center;background:#fafafa;color:#999;font-size:12px">
+This email was sent by OrizzonCart on behalf of ${escapeHTML(storeName)}.
+</td>
+</tr>
+</table>
+</td></tr>
+</table>
 </body>
 </html>`;
 }
 
-// ====================== MERCHANT EMAIL ======================
+// ==========================================
+// MERCHANT EMAIL
+// ==========================================
+
 function buildMerchantEmailHTML(params: {
   storeName: string;
   orderNumber: string;
@@ -214,6 +286,8 @@ function buildMerchantEmailHTML(params: {
   total: number;
   shippingAddress: string;
   deliveryZone: string;
+  shippingMethod: string;
+  shippingFee: number;
   orderSource: string;
   orderId: string;
   trackingNumber: string;
@@ -228,110 +302,79 @@ function buildMerchantEmailHTML(params: {
     total,
     shippingAddress,
     deliveryZone,
+    shippingMethod,
+    shippingFee,
     orderSource,
     orderId,
     trackingNumber,
   } = params;
 
+  const dashboardURL =
+    `${APP_URL}/dashboard/orders/${encodeURIComponent(orderId)}`;
+
   return `
 <!DOCTYPE html>
 <html>
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>New Order Received</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>New Order</title>
 </head>
-<body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:40px 16px;">
-    <tr>
-      <td align="center">
-        <table width="100%" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.06);">
-          
-          <!-- Header -->
-          <tr>
-            <td style="background:linear-gradient(135deg,#059669,#047857);padding:32px 32px 28px;text-align:center;">
-              <img src="${LOGO_URL}" width="56" height="56" alt="OrizzonCart" style="display:block;margin:0 auto 12px;border-radius:12px;">
-              <div style="font-size:20px;font-weight:700;color:#ffffff;">New Order Received</div>
-              <div style="margin-top:6px;font-size:13px;color:rgba(255,255,255,0.9);">${storeName}</div>
-            </td>
-          </tr>
+<body style="margin:0;background:#f4f4f5;font-family:Arial,sans-serif">
+<table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 10px">
+<tr><td align="center">
+<table width="100%" style="max-width:560px;background:#fff;border-radius:16px;overflow:hidden">
+<tr>
+<td style="background:#059669;padding:28px;text-align:center;color:white">
+<h2 style="margin:0">New Order Received</h2>
+<p>${escapeHTML(storeName)}</p>
+</td>
+</tr>
+<tr>
+<td style="padding:28px">
+<div style="background:#ecfdf5;padding:20px;border-radius:12px">
+<strong style="font-size:12px">ORDER TOTAL</strong>
+<h1 style="margin:8px 0;color:#065f46">${formatNaira(total)}</h1>
+Order ${escapeHTML(orderNumber)}<br>
+Tracking: ${escapeHTML(trackingNumber)}
+</div>
 
-          <!-- Body -->
-          <tr>
-            <td style="padding:36px 32px;">
-              <table width="100%" style="background:#ecfdf5;border-radius:12px;margin-bottom:28px;">
-                <tr>
-                  <td style="padding:20px;">
-                    <div style="font-size:12px;color:#047857;font-weight:600;margin-bottom:4px;">ORDER TOTAL</div>
-                    <div style="font-size:28px;font-weight:800;color:#065f46;">${formatNaira(total)}</div>
-                    <div style="font-size:13px;color:#059669;margin-top:4px;">Order #${orderNumber} • ${trackingNumber}</div>
-                  </td>
-                </tr>
-              </table>
+<h3>Customer Details</h3>
+<p><strong>Name:</strong> ${escapeHTML(customerName)}</p>
+<p><strong>Phone:</strong> ${escapeHTML(customerPhone || '—')}</p>
+<p><strong>Email:</strong> ${escapeHTML(customerEmail || '—')}</p>
 
-              <h3 style="margin:0 0 16px;font-size:15px;font-weight:600;color:#111;">Customer Details</h3>
-              <table width="100%" style="margin-bottom:24px;font-size:14px;">
-                <tr>
-                  <td style="padding:8px 0;color:#666;width:120px;">Name</td>
-                  <td style="padding:8px 0;color:#111;font-weight:500;">${customerName}</td>
-                </tr>
-                <tr>
-                  <td style="padding:8px 0;color:#666;">Phone</td>
-                  <td style="padding:8px 0;color:#111;font-weight:500;">${customerPhone || '—'}</td>
-                </tr>
-                <tr>
-                  <td style="padding:8px 0;color:#666;">Email</td>
-                  <td style="padding:8px 0;color:#111;font-weight:500;">${customerEmail || '—'}</td>
-                </tr>
-              </table>
+<h3>Order Details</h3>
+<p><strong>Source:</strong> ${escapeHTML(orderSource)}</p>
+<p><strong>Delivery Method:</strong> ${escapeHTML(shippingMethod)}</p>
+<p><strong>Delivery Zone:</strong> ${escapeHTML(deliveryZone)}</p>
+<p><strong>Delivery Fee:</strong> ${formatNaira(shippingFee)}</p>
+<p><strong>Address:</strong> ${escapeHTML(shippingAddress)}</p>
+<p><strong>Items:</strong><br>${escapeHTML(itemsSummary)}</p>
 
-              <h3 style="margin:0 0 16px;font-size:15px;font-weight:600;color:#111;">Order Details</h3>
-              <table width="100%" style="margin-bottom:28px;font-size:14px;">
-                <tr>
-                  <td style="padding:8px 0;color:#666;width:140px;">Source</td>
-                  <td style="padding:8px 0;color:#111;font-weight:500;">${orderSource}</td>
-                </tr>
-                <tr>
-                  <td style="padding:8px 0;color:#666;">Delivery Zone</td>
-                  <td style="padding:8px 0;color:#111;font-weight:500;">${deliveryZone}</td>
-                </tr>
-                <tr>
-                  <td style="padding:8px 0;color:#666;vertical-align:top;">Items</td>
-                  <td style="padding:8px 0;color:#111;font-weight:500;line-height:1.5;">${itemsSummary}</td>
-                </tr>
-                <tr>
-                  <td style="padding:8px 0;color:#666;vertical-align:top;">Shipping Location</td>
-                  <td style="padding:8px 0;color:#111;font-weight:500;line-height:1.5;">${shippingAddress}</td>
-                </tr>
-              </table>
-
-              <!-- CTA -->
-              <div style="text-align:center;margin:32px 0 8px;">
-                <a href="\( {APP_URL}/dashboard/orders/ \){orderId}" 
-                   style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:14px 32px;border-radius:10px;">
-                  Process This Order →
-                </a>
-              </div>
-            </td>
-          </tr>
-
-          <!-- Footer -->
-          <tr>
-            <td style="background:#fafafa;padding:20px 32px;text-align:center;border-top:1px solid #eee;">
-              <div style="font-size:12px;color:#999;">
-                OrizzonCart • A customer placed an order on your store.
-              </div>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
+<div style="text-align:center;margin:28px 0">
+<a href="${dashboardURL}" style="display:inline-block;background:#059669;color:white;text-decoration:none;padding:14px 24px;border-radius:10px;font-weight:bold">
+Process This Order
+</a>
+</div>
+</td>
+</tr>
+<tr>
+<td style="padding:20px;text-align:center;background:#fafafa;color:#999;font-size:12px">
+OrizzonCart • A customer placed an order on your store.
+</td>
+</tr>
+</table>
+</td></tr>
+</table>
 </body>
 </html>`;
 }
 
-// ====================== MAIN FUNCTION ======================
+// ==========================================
+// MAIN NOTIFICATION
+// ==========================================
+
 export async function sendOrderAlert(
   merchantId: string,
   order: any,
@@ -339,7 +382,7 @@ export async function sendOrderAlert(
 ) {
   const admin = createAdminClient();
 
-  // 1. WEB PUSH
+  // 1. PUSH NOTIFICATION
   try {
     const { data: settings } = await admin
       .from('platform_settings')
@@ -352,7 +395,11 @@ export async function sendOrderAlert(
       .select('*')
       .eq('merchant_id', merchantId);
 
-    if (settings?.vapid_public && settings?.vapid_private && subs?.length) {
+    if (
+      settings?.vapid_public &&
+      settings?.vapid_private &&
+      subs?.length
+    ) {
       webpush.setVapidDetails(
         'mailto:support@orizzoncart.com.ng',
         settings.vapid_public,
@@ -365,22 +412,31 @@ export async function sendOrderAlert(
         url: `/dashboard/orders/${order.id}`,
       });
 
-      for (const s of subs) {
+      for (const subscription of subs) {
         try {
           await webpush.sendNotification(
-            { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+            {
+              endpoint: subscription.endpoint,
+              keys: {
+                p256dh: subscription.p256dh,
+                auth: subscription.auth,
+              },
+            },
             payload
           );
         } catch {
-          await admin.from('push_subscriptions').delete().eq('id', s.id);
+          await admin
+            .from('push_subscriptions')
+            .delete()
+            .eq('id', subscription.id);
         }
       }
     }
-  } catch (e) {
-    console.error('Push notification failed', e);
+  } catch (error) {
+    console.error('Push notification failed', error);
   }
 
-  // 2. FETCH DATA
+  // 2. MERCHANT
   const { data: merchant } = await admin
     .from('merchants')
     .select('store_name, store_slug, user_id, contact_email')
@@ -390,22 +446,28 @@ export async function sendOrderAlert(
   if (!merchant) return;
 
   let merchantEmail = merchant.contact_email;
+
   if (!merchantEmail && merchant.user_id) {
-    const { data: userData } = await admin.auth.admin.getUserById(merchant.user_id);
-    merchantEmail = userData?.user?.email || null;
+    const { data: userData } =
+      await admin.auth.admin.getUserById(merchant.user_id);
+
+    merchantEmail =
+      userData?.user?.email || null;
   }
 
+  // 3. ITEMS
   const { data: orderItems } = await admin
     .from('order_items')
     .select('product_name, quantity, unit_price, product_id')
     .eq('order_id', order.id);
 
-  const items = (orderItems || []).map((i: any) => ({
-    name: i.product_name,
-    quantity: i.quantity,
-    price: Number(i.unit_price),
+  const items = (orderItems || []).map((item: any) => ({
+    name: item.product_name,
+    quantity: item.quantity,
+    price: Number(item.unit_price),
   }));
 
+  // 4. RELATED PRODUCTS
   const { data: otherProducts } = await admin
     .from('products')
     .select('id, name, price, slug')
@@ -414,21 +476,25 @@ export async function sendOrderAlert(
     .neq('id', orderItems?.[0]?.product_id || '')
     .limit(3);
 
-  const suggestedProducts = (otherProducts || []).map((p: any) => ({
-    name: p.name,
-    price: Number(p.price),
-    url: `https://\( {merchant.store_slug}.orizzoncart.com.ng/p/ \){p.slug || p.id}`,
-  }));
+  const suggestedProducts = (otherProducts || []).map(
+    (product: any) => ({
+      name: product.name,
+      price: Number(product.price),
+      url: `${APP_URL}/store/${merchant.store_slug}/p/${product.slug || product.id}`,
+    })
+  );
 
-  const shippingAddress = formatAddress(order.shipping_address);
-  const deliveryZone =
-    order.shipping_address?.state ||
-    order.shipping_mode ||
-    'Standard Delivery';
+  const shipping = getShippingDetails(order);
+  const shippingAddress = shipping.formattedAddress;
+  const deliveryZone = shipping.zone;
+  const shippingMethod = shipping.methodLabel;
 
-  const orderSource = order.source === 'marketplace' ? 'Marketplace' : 'Merchant Storefront';
+  const orderSource =
+    order.source === 'marketplace'
+      ? 'Marketplace'
+      : 'Merchant Storefront';
 
-  // 3. CUSTOMER EMAIL (only after successful payment)
+  // 5. CUSTOMER EMAIL
   if (order.customer_email) {
     try {
       await getResend().emails.send({
@@ -438,22 +504,24 @@ export async function sendOrderAlert(
         html: buildCustomerEmailHTML({
           customerName: order.customer_name || 'Customer',
           orderNumber: order.order_number,
-          trackingNumber: order.tracking_number,
+          trackingNumber: order.tracking_number || '',
           items,
           subtotal: Number(order.subtotal || order.total_amount),
           shippingCost: Number(order.shipping_cost || 0),
           total: Number(order.total_amount),
           shippingAddress,
+          shippingMethod,
+          deliveryZone,
           storeName: merchant.store_name,
           suggestedProducts,
         }),
       });
-    } catch (e) {
-      console.error('Customer email failed', e);
+    } catch (error) {
+      console.error('Customer email failed', error);
     }
   }
 
-  // 4. MERCHANT EMAIL (only after successful payment)
+  // 6. MERCHANT EMAIL
   if (merchantEmail) {
     try {
       await getResend().emails.send({
@@ -470,13 +538,15 @@ export async function sendOrderAlert(
           total: Number(order.total_amount),
           shippingAddress,
           deliveryZone,
+          shippingMethod,
+          shippingFee: shipping.fee,
           orderSource,
           orderId: order.id,
-          trackingNumber: order.tracking_number,
+          trackingNumber: order.tracking_number || '',
         }),
       });
-    } catch (e) {
-      console.error('Merchant email failed', e);
+    } catch (error) {
+      console.error('Merchant email failed', error);
     }
   }
 }
