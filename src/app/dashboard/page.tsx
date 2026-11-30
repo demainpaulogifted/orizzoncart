@@ -1,3 +1,4 @@
+
 'use client';
 
 import { useState, useEffect } from 'react';
@@ -521,6 +522,9 @@ export default function DashboardHome() {
   const nextStep = setupSteps.find((step) => !step.done) || null;
   const setupComplete = !nextStep;
 
+  // QUICK ACTIONS
+  // Invite & Earn is intentionally replaced here only.
+  // The Invite & Earn banner below remains unchanged.
   const quickActions = [
     {
       href: '/dashboard/products/add',
@@ -532,23 +536,23 @@ export default function DashboardHome() {
     {
       href: '/dashboard/orders',
       icon: '🛒',
-      label: 'Manage Orders',
+      label: 'Orders',
       bg: 'bg-orange-50',
       iconBg: 'bg-orange-400',
     },
     {
       href: '/dashboard/settings/shipping',
       icon: '🚚',
-      label: 'Delivery Zones',
+      label: 'Delivery',
       bg: 'bg-emerald-50',
       iconBg: 'bg-emerald-500',
     },
     {
-      href: '/invite/join',
-      icon: '🎁',
-      label: 'Invite & Earn',
-      bg: 'bg-amber-50',
-      iconBg: 'bg-amber-400',
+      href: '/dashboard/business-agent',
+      icon: '🤖',
+      label: 'Business AI',
+      bg: 'bg-purple-50',
+      iconBg: 'bg-purple-600',
     },
     {
       href: '/dashboard/settings/marketplace',
@@ -781,29 +785,29 @@ export default function DashboardHome() {
         )}
       </section>
 
-      {/* QUICK ACTIONS */}
-      <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100">
-        <div className="mb-3 flex items-center gap-2">
-          <span className="text-lg">⚡</span>
+      {/* QUICK ACTIONS - COMPACT */}
+      <section className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-100">
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-base">⚡</span>
           <h2 className="text-sm font-extrabold text-slate-900">
             Quick Actions
           </h2>
         </div>
 
-        <div className="grid grid-cols-5 gap-2">
+        <div className="grid grid-cols-5 gap-1.5">
           {quickActions.map((action) => (
             <Link
               key={action.label}
               href={action.href}
-              className={`flex flex-col items-center justify-center gap-1.5 rounded-xl ${action.bg} p-2.5 text-center transition-transform active:scale-95`}
+              className={`flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg ${action.bg} px-1 py-1.5 text-center transition-transform active:scale-95`}
             >
               <span
-                className={`flex h-9 w-9 items-center justify-center rounded-lg ${action.iconBg} text-sm text-white`}
+                className={`flex h-7 w-7 items-center justify-center rounded-md ${action.iconBg} text-xs text-white`}
               >
                 {action.icon}
               </span>
 
-              <span className="text-[10px] font-bold leading-tight text-slate-700">
+              <span className="text-[9px] font-bold leading-tight text-slate-700">
                 {action.label}
               </span>
             </Link>
@@ -811,7 +815,7 @@ export default function DashboardHome() {
         </div>
       </section>
 
-      {/* INVITE & EARN */}
+      {/* INVITE & EARN - UNCHANGED */}
       <section className="flex items-center gap-3 rounded-2xl bg-gradient-to-r from-violet-100 to-purple-50 px-4 py-3 ring-1 ring-violet-100">
         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-xl shadow-sm">
           🎁
