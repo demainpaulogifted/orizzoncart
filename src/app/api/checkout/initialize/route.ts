@@ -1,16 +1,20 @@
-
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { generateOrderNumber } from '@/lib/utils';
 import { ensureOrizzonPay } from '@/lib/paystack-engine';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import { decryptMerchantSecret } from '@/lib/payments/merchant-credentials';
+import {
+  getShippingZoneForState,
+  getShippingZoneFee,
+} from '@/lib/shipping-utils';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+
     const {
       store_slug,
       items,
@@ -53,9 +57,11 @@ export async function POST(request: NextRequest) {
     }
 
     const marketplaceCountry = await getMarketplaceCountryCode();
+
     const merchantCountry = String(
       merchant.country_code || 'NG'
     ).toUpperCase();
+
     const currencyCode = String(
       merchant.currency_code || 'NGN'
     ).toUpperCase();
@@ -166,6 +172,7 @@ export async function POST(request: NextRequest) {
       splitCode = null;
     } else if (hasBank && platformKey) {
       const enriched = await ensureOrizzonPay(merchant);
+
       secretKey = platformKey;
       splitCode = enriched.split_code_platform || null;
     } else {
@@ -263,9 +270,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // SHIPPING CALCULATION
-    const isPickup = shipping_mode === 'PICKUP';
-    const isNeighbourhood = /neigh/i.test(shipping_mode || '');
+    // ==========================================
+    // SHIPPING / DELIVERY CALCULATION
+    // ==========================================
+
+    const normalizedShippingMode = String(
+      shipping_mode || 'DELIVERY'
+    )
+      .trim()
+      .toUpperCase();
+
+    const isPickup = normalizedShippingMode === 'PICKUP';
+
+    const isNeighbourhood =
+      normalizedShippingMode === 'LOCAL' ||
+      normalizedShippingMode === 'NEIGHBOURHOOD' ||
+      normalizedShippingMode === 'NEIGHBORHOOD';
+
+    const isStandardDelivery =
+      !isPickup && !isNeighbourhood;
+
     const customerCountry = 'Nigeria';
 
     let finalShippingCost = Math.max(
@@ -275,17 +299,33 @@ export async function POST(request: NextRequest) {
 
     let supplierShippingCost = 0;
 
+    let selectedShippingZone: any = null;
+
+    let shippingMethodLabel = 'Standard delivery';
+
+    if (isPickup) {
+      shippingMethodLabel = 'Store pickup';
+    } else if (isNeighbourhood) {
+      shippingMethodLabel = 'Local / neighbourhood delivery';
+    }
+
     const hasDropshipItems = validProducts.some(
       (p: any) => p.supplier && p.supplier_product_id
     );
 
-    if (hasDropshipItems && !isPickup && !isNeighbourhood) {
+    // Dropshipping shipping rates.
+    if (
+      hasDropshipItems &&
+      isStandardDelivery
+    ) {
       try {
         const shippingRes = await fetch(
           `${process.env.NEXT_PUBLIC_APP_URL}/api/dropshipping/shipping-rate`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+            },
             body: JSON.stringify({
               merchantId: merchant.id,
               items: orderItems,
@@ -308,98 +348,172 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Merchant-defined shipping zones.
     if (
       !hasDropshipItems &&
-      !isPickup &&
-      !isNeighbourhood &&
+      isStandardDelivery &&
       customer?.state
     ) {
-      const { data: zones } = await supabase
-        .from('shipping_zones')
-        .select('*')
-        .eq('merchant_id', merchant.id);
+      const { data: zones, error: zonesError } =
+        await supabase
+          .from('shipping_zones')
+          .select('*')
+          .eq('merchant_id', merchant.id);
+
+      if (zonesError) {
+        console.error(
+          'Failed to retrieve merchant shipping zones:',
+          zonesError
+        );
+      }
 
       if (zones && zones.length > 0) {
-        const zone =
-          (zones as any[]).find((z) =>
-            (z.states || []).includes(customer.state)
-          ) ||
-          (zones as any[]).find((z) => z.is_default) ||
-          null;
+        selectedShippingZone =
+          getShippingZoneForState(
+            zones,
+            customer.state
+          );
 
-        if (zone) {
+        if (selectedShippingZone) {
           finalShippingCost =
-            zone.free_shipping_threshold &&
-            subtotal >= Number(zone.free_shipping_threshold)
-              ? 0
-              : Number(zone.flat_fee) || 0;
+            getShippingZoneFee(
+              selectedShippingZone,
+              subtotal
+            );
+
+          shippingMethodLabel =
+            selectedShippingZone.zone_name ||
+            'Standard delivery';
+        } else {
+          return NextResponse.json(
+            {
+              error:
+                'This merchant does not currently deliver to your selected state.',
+            },
+            { status: 400 }
+          );
         }
       }
-    } else if (isPickup || isNeighbourhood) {
+    }
+
+    // Pickup and local delivery are free of standard
+    // shipping charges.
+    if (isPickup || isNeighbourhood) {
       finalShippingCost = 0;
       supplierShippingCost = 0;
+      selectedShippingZone = null;
     }
 
-    if (hasDropshipItems && supplierShippingCost > 0) {
+    // Supplier rates take precedence for dropshipping.
+    if (
+      hasDropshipItems &&
+      supplierShippingCost > 0 &&
+      isStandardDelivery
+    ) {
       finalShippingCost = supplierShippingCost;
+      shippingMethodLabel = 'Supplier delivery';
     }
 
-    const totalAmount = subtotal + finalShippingCost;
+    const totalAmount =
+      subtotal + finalShippingCost;
 
-    const shippingAddress =
-      shipping_mode === 'PICKUP' || !customer?.address_line1
-        ? {
-            address_line1:
-              shipping_mode === 'PICKUP'
-                ? 'Store pickup'
-                : 'Digital delivery — no shipping required',
-            city: customer?.city || 'N/A',
-            state: customer?.state || 'N/A',
-            country: customerCountry,
-          }
-        : {
-            address_line1: customer.address_line1,
-            city: customer.city,
-            state: customer.state,
-            country: customerCountry,
-          };
+    // ==========================================
+    // SHIPPING ADDRESS / ORDER METADATA
+    // ==========================================
 
+    const shippingAddress = {
+      address_line1:
+        isPickup
+          ? 'Store pickup'
+          : customer?.address_line1 ||
+            'Digital delivery — no shipping required',
+
+      address_line2:
+        customer?.address_line2 || '',
+
+      city: customer?.city || 'N/A',
+
+      state: customer?.state || 'N/A',
+
+      country: customerCountry,
+
+      shipping_method: normalizedShippingMode,
+
+      shipping_method_label: shippingMethodLabel,
+
+      delivery_zone_id:
+        selectedShippingZone?.id || null,
+
+      delivery_zone_name:
+        selectedShippingZone?.zone_name || null,
+
+      delivery_fee: finalShippingCost,
+
+      pickup_address:
+        isPickup
+          ? customer?.pickup_address || null
+          : null,
+    };
+
+    // ==========================================
     // CREATE ORDER
-    const { data: order, error: orderError } = await supabase
-      .from('orders')
-      .insert({
-        order_number: generateOrderNumber(),
-        merchant_id: merchant.id,
-        customer_name: customer?.name || 'Customer',
-        customer_email: customer?.email || '',
-        customer_phone: customer?.phone || '',
-        subtotal,
-        shipping_cost: finalShippingCost,
-        supplier_shipping_cost: supplierShippingCost,
-        shipping_country: customerCountry,
-        total_amount: totalAmount,
-        currency: currencyCode,
-        status: 'pending',
-        payment_status: 'pending',
-        shipping_address: shippingAddress,
-        tracking_number: `TRK-${Math.random()
-          .toString(36)
-          .substring(2, 8)
-          .toUpperCase()}`,
-      })
-      .select()
-      .single();
+    // ==========================================
+
+    const { data: order, error: orderError } =
+      await supabase
+        .from('orders')
+        .insert({
+          order_number: generateOrderNumber(),
+
+          merchant_id: merchant.id,
+
+          customer_name:
+            customer?.name || 'Customer',
+
+          customer_email:
+            customer?.email || '',
+
+          customer_phone:
+            customer?.phone || '',
+
+          subtotal,
+
+          shipping_cost: finalShippingCost,
+
+          supplier_shipping_cost:
+            supplierShippingCost,
+
+          shipping_country: customerCountry,
+
+          total_amount: totalAmount,
+
+          currency: currencyCode,
+
+          status: 'pending',
+
+          payment_status: 'pending',
+
+          shipping_address: shippingAddress,
+
+          tracking_number: `TRK-${Math.random()
+            .toString(36)
+            .substring(2, 8)
+            .toUpperCase()}`,
+        })
+        .select()
+        .single();
 
     if (orderError) throw orderError;
 
-    const { error: itemsError } = await supabase
-      .from('order_items')
-      .insert(
-        orderItems.map((item: any) => ({
-          ...item,
-          order_id: order.id,
-        }))
-      );
+    const { error: itemsError } =
+      await supabase
+        .from('order_items')
+        .insert(
+          orderItems.map((item: any) => ({
+            ...item,
+            order_id: order.id,
+          }))
+        );
 
     if (itemsError) throw itemsError;
 
@@ -413,26 +527,40 @@ export async function POST(request: NextRequest) {
         .eq('id', order.id);
     }
 
-    const reference = `ORD-${order.id.substring(0, 8)}-${Date.now()}`;
+    const reference =
+      `ORD-${order.id.substring(0, 8)}-${Date.now()}`;
 
     await supabase
       .from('orders')
-      .update({ payment_intent_id: reference })
+      .update({
+        payment_intent_id: reference,
+      })
       .eq('id', order.id);
 
     const appUrl =
       process.env.NEXT_PUBLIC_APP_URL ||
       'https://marketplace.orizzoncart.com.ng';
 
-    const buildBody = (split: string | null) => {
+    const buildBody = (
+      split: string | null
+    ) => {
       const paymentBody: any = {
-        email: customer?.email || 'customer@orizzoncart.com.ng',
-        amount: Math.round(totalAmount * 100),
+        email:
+          customer?.email ||
+          'customer@orizzoncart.com.ng',
+
+        amount: Math.round(
+          totalAmount * 100
+        ),
+
         currency: currencyCode,
+
         reference,
+
         callback_url:
           `${appUrl}/checkout/success?order=${encodeURIComponent(order.id)}` +
           `&reference=${encodeURIComponent(reference)}`,
+
         metadata: {
           order_id: order.id,
           merchant_id: merchant.id,
@@ -440,10 +568,16 @@ export async function POST(request: NextRequest) {
         },
       };
 
-      if (split) paymentBody.split_code = split;
+      if (split) {
+        paymentBody.split_code = split;
+      }
 
       return paymentBody;
     };
+
+    // ==========================================
+    // INITIALIZE PAYSTACK
+    // ==========================================
 
     let paystackRes = await fetch(
       'https://api.paystack.co/transaction/initialize',
@@ -453,17 +587,23 @@ export async function POST(request: NextRequest) {
           Authorization: `Bearer ${secretKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(buildBody(splitCode)),
+        body: JSON.stringify(
+          buildBody(splitCode)
+        ),
         cache: 'no-store',
       }
     );
 
-    let paystackData = await paystackRes.json();
+    let paystackData =
+      await paystackRes.json();
 
+    // Recreate split if Paystack rejects it.
     if (
       !paystackData.status &&
       splitCode &&
-      /split/i.test(paystackData.message || '')
+      /split/i.test(
+        paystackData.message || ''
+      )
     ) {
       await supabase
         .from('merchants')
@@ -479,7 +619,8 @@ export async function POST(request: NextRequest) {
         split_code_platform: null,
       });
 
-      splitCode = fresh.split_code_platform || null;
+      splitCode =
+        fresh.split_code_platform || null;
 
       paystackRes = await fetch(
         'https://api.paystack.co/transaction/initialize',
@@ -489,16 +630,25 @@ export async function POST(request: NextRequest) {
             Authorization: `Bearer ${secretKey}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify(buildBody(splitCode)),
+          body: JSON.stringify(
+            buildBody(splitCode)
+          ),
           cache: 'no-store',
         }
       );
 
-      paystackData = await paystackRes.json();
+      paystackData =
+        await paystackRes.json();
     }
 
-    if (!paystackRes.ok || !paystackData.status) {
-      console.error('Paystack initialization failed:', paystackData);
+    if (
+      !paystackRes.ok ||
+      !paystackData.status
+    ) {
+      console.error(
+        'Paystack initialization failed:',
+        paystackData
+      );
 
       await supabase
         .from('orders')
@@ -509,20 +659,35 @@ export async function POST(request: NextRequest) {
         .eq('id', order.id);
 
       throw new Error(
-        paystackData.message || 'Paystack payment initialization failed.'
+        paystackData.message ||
+          'Paystack payment initialization failed.'
       );
     }
 
+    // ==========================================
+    // SUCCESS RESPONSE
+    // ==========================================
+
     return NextResponse.json({
-      authorization_url: paystackData.data.authorization_url,
+      authorization_url:
+        paystackData.data.authorization_url,
+
       order_id: order.id,
+
       reference,
     });
   } catch (error: any) {
-    console.error('Checkout error:', error);
+    console.error(
+      'Checkout error:',
+      error
+    );
 
     return NextResponse.json(
-      { error: error.message || 'Checkout failed.' },
+      {
+        error:
+          error.message ||
+          'Checkout failed.',
+      },
       { status: 500 }
     );
   }
