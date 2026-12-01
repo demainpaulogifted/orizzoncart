@@ -41,6 +41,41 @@ const IMAGE_TYPES: Record<string, string> = {
   avif: 'image/avif',
 };
 
+/**
+ * AI instructions are handled automatically.
+ * Merchants no longer need to write prompts.
+ */
+const PRODUCT_AI_INSTRUCTION = `
+You are OrizzonCart's professional AI e-commerce product listing assistant.
+
+Analyze the uploaded product images and any existing product information.
+
+Generate a professional, customer-friendly, SEO-optimized product listing suitable for Nigerian e-commerce customers.
+
+Your objectives:
+- Create a clear, searchable, attractive product name.
+- Write a compelling and professional product description.
+- Suggest the most appropriate product category.
+- Identify relevant selling points.
+- Generate useful search keywords.
+- Suggest a selling price ONLY when reasonably supported by the available information.
+
+Rules:
+- Use uploaded product images as your primary source of information.
+- Use existing merchant-provided product details where available.
+- Use the existing category list to select an appropriate category when possible.
+- Do not invent brands, materials, dimensions, specifications, warranties, certifications, or product capabilities.
+- Do not make misleading claims.
+- Do not invent a price when there is insufficient information.
+- If a merchant has already entered a price, do not override it.
+- If information is uncertain, leave it out rather than guessing.
+- Make descriptions persuasive, natural, readable and customer-focused.
+- Avoid keyword stuffing.
+- Keep the product name concise and professional.
+
+Return the product listing in the structured format expected by the product-agent API.
+`.trim();
+
 function getFileExtension(file: File): string | null {
   const extension = file.name.split('.').pop()?.toLowerCase();
 
@@ -88,7 +123,7 @@ export default function AddProductPage() {
   const [currencyCode, setCurrencyCode] = useState('NGN');
 
   // AI Product Agent
-  const [aiPrompt, setAiPrompt] = useState('');
+  // Manual prompt state removed. AI instructions are automatic.
   const [aiLoading, setAiLoading] = useState(false);
   const [aiDraft, setAiDraft] = useState<AIDraft | null>(null);
 
@@ -150,9 +185,10 @@ export default function AddProductPage() {
           const categories = [
             ...new Set(
               products
-                .map((product: { category: string | null }) => product.category)
-                .filter((category): category is string => Boolean(category)
-              ),
+                .map(
+                  (product: { category: string | null }) => product.category
+                )
+                .filter((category): category is string => Boolean(category))
             ),
           ];
 
@@ -177,6 +213,19 @@ export default function AddProductPage() {
   const handleProductAI = async () => {
     if (aiLoading || uploading) return;
 
+    const hasProductInformation =
+      images.length > 0 ||
+      form.name.trim() !== '' ||
+      form.description.trim() !== '' ||
+      form.category.trim() !== '';
+
+    if (!hasProductInformation) {
+      toast.error(
+        'Upload a product photo or enter some product information first.'
+      );
+      return;
+    }
+
     setAiLoading(true);
     setAiDraft(null);
 
@@ -199,15 +248,22 @@ export default function AddProductPage() {
           Authorization: `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({
-          instruction: aiPrompt,
+          // Automatically generated instructions.
+          instruction: PRODUCT_AI_INSTRUCTION,
+
+          // Automatically include all uploaded product photos.
           images: images.map((image) => image.url),
+
+          // Include any information already entered by the merchant.
           current: {
-            name: form.name,
-            description: form.description,
-            category: form.category,
+            name: form.name.trim(),
+            description: form.description.trim(),
+            category: form.category.trim(),
             price: form.price,
             currency: currencyCode,
           },
+
+          // Help AI choose from existing product categories.
           categories: existingCategories,
         }),
       });
@@ -245,7 +301,7 @@ export default function AddProductPage() {
       description: aiDraft.description || previous.description,
       category: aiDraft.category || previous.category,
 
-      // Only suggest a price when the merchant has not entered one.
+      // Only suggest a price if the merchant has not entered one.
       price:
         aiDraft.suggested_price != null &&
         previous.price.trim() === ''
@@ -253,14 +309,18 @@ export default function AddProductPage() {
           : previous.price,
     }));
 
-    toast.success('AI draft applied! Review your product before publishing.');
+    toast.success(
+      'AI draft applied! Review your product before publishing.'
+    );
   };
 
   // ==========================================
   // IMAGE UPLOAD
   // ==========================================
 
-  const handleImageUpload = async (selectedFiles: FileList | null) => {
+  const handleImageUpload = async (
+    selectedFiles: FileList | null
+  ) => {
     if (!selectedFiles || selectedFiles.length === 0) {
       toast.error('No photo was selected. Please try again.');
       return;
@@ -277,11 +337,15 @@ export default function AddProductPage() {
       } = await supabase.auth.getUser();
 
       if (authError) {
-        throw new Error(`Could not verify your login: ${authError.message}`);
+        throw new Error(
+          `Could not verify your login: ${authError.message}`
+        );
       }
 
       if (!user) {
-        throw new Error('Your session has expired. Sign in and try again.');
+        throw new Error(
+          'Your session has expired. Sign in and try again.'
+        );
       }
 
       const uploadedImages: ProductImage[] = [];
@@ -294,7 +358,9 @@ export default function AddProductPage() {
         }
 
         if (file.size > MAX_IMAGE_SIZE) {
-          failures.push(`${file.name}: The image must be 5 MB or smaller.`);
+          failures.push(
+            `${file.name}: The image must be 5 MB or smaller.`
+          );
           continue;
         }
 
@@ -310,16 +376,20 @@ export default function AddProductPage() {
         const contentType = IMAGE_TYPES[extension];
         const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
 
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from('product-images')
-          .upload(filePath, file, {
-            contentType,
-            cacheControl: '3600',
-            upsert: false,
-          });
+        const { data: uploadData, error: uploadError } =
+          await supabase.storage
+            .from('product-images')
+            .upload(filePath, file, {
+              contentType,
+              cacheControl: '3600',
+              upsert: false,
+            });
 
         if (uploadError) {
-          console.error('Supabase image upload failed:', uploadError);
+          console.error(
+            'Supabase image upload failed:',
+            uploadError
+          );
           failures.push(`${file.name}: ${uploadError.message}`);
           continue;
         }
@@ -327,7 +397,9 @@ export default function AddProductPage() {
         const uploadedPath = uploadData?.path;
 
         if (!uploadedPath) {
-          failures.push(`${file.name}: Supabase uploaded no file path.`);
+          failures.push(
+            `${file.name}: Supabase uploaded no file path.`
+          );
           continue;
         }
 
@@ -336,17 +408,24 @@ export default function AddProductPage() {
           .getPublicUrl(uploadedPath);
 
         if (!publicUrlData?.publicUrl) {
-          failures.push(`${file.name}: Could not create the image URL.`);
+          failures.push(
+            `${file.name}: Could not create the image URL.`
+          );
           continue;
         }
 
-        uploadedImages.push({ url: publicUrlData.publicUrl });
+        uploadedImages.push({
+          url: publicUrlData.publicUrl,
+        });
       }
 
       if (uploadedImages.length > 0) {
-        setImages((previous) => [...previous, ...uploadedImages]);
+        setImages((previous) => [
+          ...previous,
+          ...uploadedImages,
+        ]);
 
-        // Clear the previous AI draft so it can analyze the new photos.
+        // New images require a fresh AI analysis.
         setAiDraft(null);
 
         toast.success(
@@ -371,7 +450,9 @@ export default function AddProductPage() {
       }
 
       if (uploadedImages.length === 0 && failures.length === 0) {
-        toast.error('No images were uploaded. Select a photo and try again.');
+        toast.error(
+          'No images were uploaded. Select a photo and try again.'
+        );
       }
     } catch (error: unknown) {
       const message =
@@ -405,7 +486,9 @@ export default function AddProductPage() {
   // PUBLISH PRODUCT
   // ==========================================
 
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (
+    event: React.FormEvent<HTMLFormElement>
+  ) => {
     event.preventDefault();
 
     if (saving || uploading || aiLoading) return;
@@ -443,7 +526,9 @@ export default function AddProductPage() {
       }
 
       if (flashDealPrice >= price) {
-        toast.error('Flash Deal price must be lower than the normal price.');
+        toast.error(
+          'Flash Deal price must be lower than the normal price.'
+        );
         return;
       }
 
@@ -467,7 +552,9 @@ export default function AddProductPage() {
       if (authError) throw authError;
 
       if (!user) {
-        throw new Error('You must be signed in to publish a product.');
+        throw new Error(
+          'You must be signed in to publish a product.'
+        );
       }
 
       const activeMerchantId = document.cookie
@@ -475,23 +562,27 @@ export default function AddProductPage() {
         .find((row) => row.startsWith('active_merchant_id='))
         ?.split('=')[1];
 
-      const { data: merchants, error: merchantError } = await supabase
-        .from('merchants')
-        .select(
-          'id, merchant_type, is_active, is_verified, payment_receiving_status, is_on_marketplace, currency_code'
-        )
-        .eq('user_id', user.id);
+      const { data: merchants, error: merchantError } =
+        await supabase
+          .from('merchants')
+          .select(
+            'id, merchant_type, is_active, is_verified, payment_receiving_status, is_on_marketplace, currency_code'
+          )
+          .eq('user_id', user.id);
 
       if (merchantError) throw merchantError;
 
       const merchantList = (merchants || []) as Merchant[];
 
       const merchant =
-        merchantList.find((item) => item.id === activeMerchantId) ||
-        merchantList[0];
+        merchantList.find(
+          (item) => item.id === activeMerchantId
+        ) || merchantList[0];
 
       if (!merchant) {
-        throw new Error('No store found. Please create a store first.');
+        throw new Error(
+          'No store found. Please create a store first.'
+        );
       }
 
       const canPublishToMarketplace =
@@ -501,7 +592,9 @@ export default function AddProductPage() {
         merchant.is_on_marketplace === true;
 
       const isDigital =
-        merchant.merchant_type === 'digital' ? form.is_digital : false;
+        merchant.merchant_type === 'digital'
+          ? form.is_digital
+          : false;
 
       const productData = {
         name: productName,
@@ -515,16 +608,24 @@ export default function AddProductPage() {
         is_active: true,
         show_in_storefront: form.show_in_storefront,
         show_in_marketplace:
-          form.show_in_marketplace && canPublishToMarketplace,
+          form.show_in_marketplace &&
+          canPublishToMarketplace,
         merchant_id: merchant.id,
         stock: form.track_inventory
-          ? Math.max(0, parseInt(form.stock.toString(), 10) || 0)
+          ? Math.max(
+              0,
+              parseInt(form.stock.toString(), 10) || 0
+            )
           : 999999,
         track_inventory: form.track_inventory,
         allow_backorders: form.allow_backorders,
         is_flash_deal: form.is_flash_deal,
-        flash_deal_price: form.is_flash_deal ? flashDealPrice : null,
-        flash_deal_ends_at: form.is_flash_deal ? flashDealEndsAt : null,
+        flash_deal_price: form.is_flash_deal
+          ? flashDealPrice
+          : null,
+        flash_deal_ends_at: form.is_flash_deal
+          ? flashDealEndsAt
+          : null,
       };
 
       const { error: insertError } = await supabase
@@ -557,13 +658,19 @@ export default function AddProductPage() {
 
   const showDigitalOption = merchantType === 'digital';
 
+  const hasAIInput =
+    images.length > 0 ||
+    form.name.trim() !== '' ||
+    form.description.trim() !== '' ||
+    form.category.trim() !== '';
+
   return (
-    <div className="mx-auto max-w-4xl p-6">
-      <h1 className="mb-6 text-2xl font-bold text-gray-900">
+    <div className="mx-auto max-w-4xl p-3 sm:p-6">
+      <h1 className="mb-5 text-2xl font-bold text-gray-900">
         Add New Product
       </h1>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-5">
 
         {/* ================================== */}
         {/* PRODUCT IMAGES */}
@@ -575,7 +682,7 @@ export default function AddProductPage() {
           </label>
 
           {images.length > 0 && (
-            <div className="mb-4 grid grid-cols-3 gap-3 sm:grid-cols-4">
+            <div className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
               {images.map((img, index) => (
                 <div
                   key={img.url}
@@ -587,7 +694,10 @@ export default function AddProductPage() {
                     className="absolute inset-0 h-full w-full object-cover"
                     loading="eager"
                     onError={(event) => {
-                      console.error('Product image failed:', img.url);
+                      console.error(
+                        'Product image failed:',
+                        img.url
+                      );
 
                       event.currentTarget.style.display = 'none';
 
@@ -643,7 +753,9 @@ export default function AddProductPage() {
               if (selectedFiles && selectedFiles.length > 0) {
                 void handleImageUpload(selectedFiles);
               } else {
-                toast.error('No photo was selected. Please try again.');
+                toast.error(
+                  'No photo was selected. Please try again.'
+                );
               }
             }}
           />
@@ -652,11 +764,11 @@ export default function AddProductPage() {
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading}
-            className="flex h-36 w-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-purple-300 bg-gray-50 transition-colors hover:border-purple-500 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex h-32 w-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-purple-300 bg-gray-50 transition-colors hover:border-purple-500 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <span className="text-3xl">📷</span>
+            <span className="text-2xl">📷</span>
 
-            <span className="mt-2 text-sm font-bold text-gray-700">
+            <span className="mt-1.5 text-sm font-bold text-gray-700">
               {uploading
                 ? 'Uploading...'
                 : images.length === 0
@@ -669,77 +781,77 @@ export default function AddProductPage() {
             </span>
           </button>
 
-          <p className="mt-2 text-xs text-gray-500">
-            Supported formats: JPG, PNG, WebP, GIF and AVIF.
-            Maximum 5 MB per image.
+          <p className="mt-1.5 text-xs text-gray-500">
+            JPG, PNG, WebP, GIF and AVIF. Maximum 5 MB per image.
           </p>
         </div>
 
         {/* ================================== */}
-        {/* AI PRODUCT AGENT */}
+        {/* COMPACT AUTOMATIC AI PRODUCT AGENT */}
         {/* ================================== */}
 
         <section className="overflow-hidden rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 to-white shadow-sm">
-          <div className="p-5">
-            <div className="flex items-start gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-violet-600 text-2xl text-white">
+          <div className="p-3 sm:p-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-600 text-xl text-white">
                 ✨
               </div>
 
-              <div>
-                <h2 className="text-lg font-bold text-gray-900">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-base font-bold leading-tight text-gray-900 sm:text-lg">
                   AI Product Listing Agent
                 </h2>
 
-                <p className="mt-1 text-sm text-gray-600">
-                  Let AI turn your product photos and simple information
-                  into a professional listing that attracts customers.
+                <p className="mt-0.5 text-xs leading-snug text-gray-600">
+                  Generate a professional, SEO-ready listing automatically.
                 </p>
               </div>
             </div>
 
-            <textarea
-              value={aiPrompt}
-              onChange={(event) => setAiPrompt(event.target.value)}
-              rows={4}
-              placeholder="Tell AI about your product. Example: This is a ladies handbag. It's available in black and brown. Make the description attractive to Nigerian customers..."
-              className="mt-4 w-full rounded-xl border border-violet-200 bg-white px-3 py-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-violet-500"
-            />
+            {/* No prompt field. AI instructions are automatic. */}
 
             <button
               type="button"
               onClick={() => void handleProductAI()}
-              disabled={aiLoading || uploading}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-3 font-bold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={
+                aiLoading ||
+                uploading ||
+                !hasAIInput
+              }
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-3 py-3 text-sm font-bold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
             >
               {aiLoading ? (
-                <>⏳ AI is working on your product...</>
+                <>
+                  <span className="animate-pulse">⏳</span>
+                  Analyzing product...
+                </>
               ) : (
                 <>✨ Generate Product Listing</>
               )}
             </button>
 
-            <p className="mt-2 text-xs text-gray-500">
-              AI uses your photos and details to create a draft.
-              You review and approve everything before publishing.
+            <p className="mt-1.5 text-[11px] leading-snug text-gray-500">
+              AI automatically uses your photos, details and product
+              categories. Review the draft before applying.
             </p>
           </div>
 
           {/* AI RESULTS */}
+
           {aiDraft && (
-            <div className="border-t border-violet-200 bg-white p-5">
-              <div className="mb-4 flex items-center justify-between">
-                <h3 className="font-bold text-gray-900">
+            <div className="border-t border-violet-200 bg-white p-3 sm:p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-gray-900">
                   Your AI-generated draft
                 </h3>
 
-                <span className="rounded-full bg-violet-100 px-2 py-1 text-xs font-semibold text-violet-700">
+                <span className="shrink-0 rounded-full bg-violet-100 px-2 py-1 text-xs font-semibold text-violet-700">
                   Draft
                 </span>
               </div>
 
               {aiDraft.name && (
-                <div className="mb-4">
+                <div className="mb-3">
                   <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
                     Product Name
                   </label>
@@ -751,7 +863,7 @@ export default function AddProductPage() {
               )}
 
               {aiDraft.category && (
-                <div className="mb-4">
+                <div className="mb-3">
                   <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
                     Suggested Category
                   </label>
@@ -763,7 +875,7 @@ export default function AddProductPage() {
               )}
 
               {aiDraft.description && (
-                <div className="mb-4">
+                <div className="mb-3">
                   <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
                     Product Description
                   </label>
@@ -775,7 +887,7 @@ export default function AddProductPage() {
               )}
 
               {aiDraft.suggested_price != null && (
-                <div className="mb-4">
+                <div className="mb-3">
                   <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
                     Suggested Price
                   </label>
@@ -793,7 +905,7 @@ export default function AddProductPage() {
 
               {aiDraft.selling_points &&
                 aiDraft.selling_points.length > 0 && (
-                  <div className="mb-4">
+                  <div className="mb-3">
                     <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
                       Selling Points
                     </label>
@@ -808,12 +920,12 @@ export default function AddProductPage() {
 
               {aiDraft.keywords &&
                 aiDraft.keywords.length > 0 && (
-                  <div className="mb-4">
+                  <div className="mb-3">
                     <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
                       Search Keywords
                     </label>
 
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-1.5">
                       {aiDraft.keywords.map((keyword, index) => (
                         <span
                           key={index}
@@ -829,7 +941,7 @@ export default function AddProductPage() {
               <button
                 type="button"
                 onClick={applyAIDraft}
-                className="w-full rounded-xl bg-gray-900 px-4 py-3 font-bold text-white hover:bg-gray-800"
+                className="w-full rounded-xl bg-gray-900 px-4 py-3 text-sm font-bold text-white hover:bg-gray-800"
               >
                 Apply AI Draft to Product Form
               </button>
@@ -841,7 +953,7 @@ export default function AddProductPage() {
                   void handleProductAI();
                 }}
                 disabled={aiLoading}
-                className="mt-2 w-full rounded-xl border border-violet-200 px-4 py-3 text-sm font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50"
+                className="mt-2 w-full rounded-xl border border-violet-200 px-4 py-2.5 text-sm font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50"
               >
                 Regenerate Draft
               </button>
@@ -918,7 +1030,7 @@ export default function AddProductPage() {
 
         {/* VISIBILITY */}
 
-        <div className="space-y-4 rounded-2xl border border-purple-200 bg-purple-50 p-5">
+        <div className="space-y-4 rounded-2xl border border-purple-200 bg-purple-50 p-4 sm:p-5">
           <div>
             <h3 className="font-bold text-gray-900">
               Where should this product appear?
@@ -956,7 +1068,10 @@ export default function AddProductPage() {
           <label className="flex items-start gap-3">
             <input
               type="checkbox"
-              checked={marketplaceEligible && form.show_in_marketplace}
+              checked={
+                marketplaceEligible &&
+                form.show_in_marketplace
+              }
               disabled={!marketplaceEligible}
               onChange={(event) =>
                 setForm({
@@ -983,7 +1098,7 @@ export default function AddProductPage() {
 
         {/* FLASH DEAL */}
 
-        <div className="rounded-2xl border-2 border-orange-200 bg-orange-50 p-5">
+        <div className="rounded-2xl border-2 border-orange-200 bg-orange-50 p-4 sm:p-5">
           <div className="mb-4 flex items-center gap-3">
             <input
               type="checkbox"
@@ -998,7 +1113,10 @@ export default function AddProductPage() {
               className="h-5 w-5 rounded text-orange-600"
             />
 
-            <label htmlFor="is_flash_deal" className="font-bold text-gray-900">
+            <label
+              htmlFor="is_flash_deal"
+              className="font-bold text-gray-900"
+            >
               ⚡ Add to Flash Deals
             </label>
           </div>
@@ -1164,7 +1282,10 @@ export default function AddProductPage() {
               className="h-5 w-5 rounded text-purple-600"
             />
 
-            <label htmlFor="is_digital" className="font-medium text-gray-700">
+            <label
+              htmlFor="is_digital"
+              className="font-medium text-gray-700"
+            >
               This is a digital product (download)
             </label>
           </div>
