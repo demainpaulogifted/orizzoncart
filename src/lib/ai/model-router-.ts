@@ -1,10 +1,3 @@
-/**
- * OrizzonCart Gemini Model Router
- *
- * Centralized model selection and fallback for AI tasks.
- * Model IDs and priorities are configurable through environment variables.
- */
-
 export type GeminiTask =
   | 'business'
   | 'reasoning'
@@ -13,121 +6,25 @@ export type GeminiTask =
   | 'voice'
   | 'transcription';
 
-type GeminiRouterOptions = {
+const DEFAULT_MODELS: Record<GeminiTask, string[]> = {
+  business: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+  reasoning: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+  creative: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+  vision: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+  voice: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+  transcription: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+};
+
+const RETRYABLE_STATUS_CODES = new Set([
+  404, 429, 500, 502, 503, 504,
+]);
+
+const DEFAULT_TIMEOUT_MS = 45_000;
+
+export type GeminiModelOptions = {
   task: GeminiTask;
   prompt?: string;
 };
-
-const DEFAULT_MODELS: Record<GeminiTask, string[]> = {
-  business: [
-    'gemini-3.5-flash-lite',
-    'gemini-2.5-flash-lite',
-    'gemini-2.5-flash',
-  ],
-
-  reasoning: [
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-  ],
-
-  creative: [
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-  ],
-
-  // Current multimodal models. Gemini 2.5 Flash is on the Dec 1, 2026
-  // migration path and should not be the first choice for new vision calls.
-  vision: [
-    'gemini-3.8-flash',
-    'gemini-3.5-flash-lite',
-  ],
-
-  voice: [],
-
-  transcription: [],
-};
-
-function parseModelList(
-  value: string | undefined
-): string[] {
-  return (value || '')
-    .split(',')
-    .map((model) => model.trim())
-    .filter(Boolean);
-}
-
-function unique(models: string[]): string[] {
-  return [...new Set(models.filter(Boolean))];
-}
-
-/**
- * Detect complex merchant requests that benefit
- * from a stronger reasoning model.
- */
-function isComplexBusinessPrompt(
-  prompt = ''
-): boolean {
-  return /\b(analy[sz]e|analysis|strategy|strategic|forecast|projection|compare|comparison|why (are|is|do|does)|root cause|growth plan|business plan|deep|comprehensive|evaluate|diagnose|audit|optimi[sz]e|recovery plan|improve sales)\b/i.test(
-    prompt
-  );
-}
-
-/**
- * Determine model candidates for a task.
- *
- * Environment configuration takes priority.
- * Legacy GEMINI_MODEL remains supported.
- * Built-in fallback models are appended.
- */
-export function getGeminiModelCandidates(
-  options: GeminiRouterOptions
-): string[] {
-  const { task, prompt = '' } = options;
-
-  const selectedTask: GeminiTask =
-    task === 'business' &&
-    isComplexBusinessPrompt(prompt)
-      ? 'reasoning'
-      : task;
-
-  const taskEnvName =
-    `GEMINI_MODELS_${selectedTask.toUpperCase()}`;
-
-  const configuredTaskModels =
-    parseModelList(
-      process.env[taskEnvName]
-    );
-
-  const legacyPrimary =
-    parseModelList(
-      process.env.GEMINI_MODEL
-    );
-
-  const globalFallbacks =
-    parseModelList(
-      process.env.GEMINI_FALLBACK_MODELS
-    );
-
-  const defaults =
-    DEFAULT_MODELS[selectedTask];
-
-  const candidates =
-    configuredTaskModels.length
-      ? configuredTaskModels
-      : selectedTask === 'business'
-        ? unique([
-            ...legacyPrimary,
-            ...defaults,
-          ])
-        : defaults;
-
-  return unique([
-    ...candidates,
-    ...globalFallbacks,
-    ...legacyPrimary,
-    ...defaults,
-  ]);
-}
 
 export type GeminiFallbackResult = {
   response: Response;
@@ -135,93 +32,137 @@ export type GeminiFallbackResult = {
   modelsTried: string[];
 };
 
-/**
- * Calls Gemini models sequentially.
- *
- * Automatically falls back on:
- * - Model unavailable (404)
- * - Rate limits/quota (429)
- * - Provider/server errors (500, 502, 503, 504)
- * - Network errors and timeouts
- *
- * Authentication and invalid-request errors are returned immediately,
- * because changing models does not normally resolve those problems.
- */
+function uniqueModels(models: string[]): string[] {
+  return [...new Set(
+    models
+      .map((model) => model.trim())
+      .filter(Boolean)
+  )];
+}
+
+function getEnvironmentModels(task: GeminiTask): string[] {
+  const envKey = `GEMINI_MODELS_${task.toUpperCase()}`;
+
+  const configured = process.env[envKey];
+
+  if (!configured) return [];
+
+  return configured
+    .split(',')
+    .map((model) => model.trim())
+    .filter(Boolean);
+}
+
+export function getGeminiModelCandidates(
+  options: GeminiModelOptions
+): string[] {
+  const { task } = options;
+
+  const customModels = getEnvironmentModels(task);
+  const defaults = DEFAULT_MODELS[task] ?? [];
+
+  return uniqueModels([
+    ...customModels,
+    ...defaults,
+  ]);
+}
+
 export async function generateWithGeminiFallback(
   apiKey: string,
   models: string[],
   payload: Record<string, unknown>,
-  timeoutMs = 30_000
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
 ): Promise<GeminiFallbackResult> {
-  const candidates = unique(models);
+  const candidates = uniqueModels(models);
 
-  if (!candidates.length) {
-    throw new Error(
-      'No Gemini models are configured for this task.'
-    );
+  if (!apiKey.trim()) {
+    throw new Error('Gemini API key is missing.');
+  }
+
+  if (candidates.length === 0) {
+    throw new Error('No Gemini models are configured.');
   }
 
   const modelsTried: string[] = [];
-  let lastNetworkError: unknown;
 
   for (const model of candidates) {
     modelsTried.push(model);
 
+    let response: Response;
+
     try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          model
-        )}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify(payload),
-          cache: 'no-store',
-          signal: AbortSignal.timeout(timeoutMs),
-        }
+      const controller = new AbortController();
+
+      const timeout = setTimeout(
+        () => controller.abort(),
+        timeoutMs
       );
 
-      if (response.ok) {
-        return {
-          response,
-          model,
-          modelsTried,
-        };
-      }
-
-      const retryable =
-        response.status === 404 ||
-        response.status === 429 ||
-        response.status === 500 ||
-        response.status === 502 ||
-        response.status === 503 ||
-        response.status === 504;
-
-      if (
-        !retryable ||
-        model === candidates[candidates.length - 1]
-      ) {
-        return {
-          response,
-          model,
-          modelsTried,
-        };
+      try {
+        response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+            cache: 'no-store',
+          }
+        );
+      } finally {
+        clearTimeout(timeout);
       }
     } catch (error) {
-      lastNetworkError = error;
+      const isTimeout =
+        error instanceof Error &&
+        (error.name === 'AbortError' || error.name === 'TimeoutError');
 
-      if (
-        model === candidates[candidates.length - 1]
-      ) {
-        throw lastNetworkError;
+      if (isTimeout) {
+        if (model !== candidates[candidates.length - 1]) {
+          continue;
+        }
+
+        throw new Error(
+          `Gemini request timed out after trying: ${modelsTried.join(', ')}`
+        );
       }
+
+      if (model !== candidates[candidates.length - 1]) {
+        continue;
+      }
+
+      throw error;
     }
+
+    if (response.ok) {
+      return {
+        response,
+        model,
+        modelsTried,
+      };
+    }
+
+    if (
+      RETRYABLE_STATUS_CODES.has(response.status) &&
+      model !== candidates[candidates.length - 1]
+    ) {
+      console.warn(
+        `Gemini model ${model} returned ${response.status}. Trying fallback model.`
+      );
+
+      continue;
+    }
+
+    return {
+      response,
+      model,
+      modelsTried,
+    };
   }
 
-  throw lastNetworkError instanceof Error
-    ? lastNetworkError
-    : new Error('All configured Gemini models failed.');
+  throw new Error(
+    `All Gemini models failed. Models tried: ${modelsTried.join(', ')}`
+  );
 }
