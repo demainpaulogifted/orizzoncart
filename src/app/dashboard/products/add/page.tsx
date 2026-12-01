@@ -1,3 +1,4 @@
+
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
@@ -18,6 +19,15 @@ type Merchant = {
   payment_receiving_status: string | null;
   is_on_marketplace: boolean;
   currency_code: string | null;
+};
+
+type AIDraft = {
+  name?: string;
+  description?: string;
+  category?: string;
+  suggested_price?: number | null;
+  selling_points?: string[];
+  keywords?: string[];
 };
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
@@ -48,7 +58,6 @@ function getFileExtension(file: File): string | null {
 export default function AddProductPage() {
   const router = useRouter();
 
-  // Keep one Supabase client for this mounted page.
   const [supabase] = useState(() => createClient());
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -64,7 +73,6 @@ export default function AddProductPage() {
     allow_backorders: false,
     show_in_storefront: true,
     show_in_marketplace: true,
-    // Flash Deal
     is_flash_deal: false,
     flash_deal_price: '',
     flash_deal_days: '7',
@@ -73,10 +81,16 @@ export default function AddProductPage() {
   const [images, setImages] = useState<ProductImage[]>([]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+
   const [existingCategories, setExistingCategories] = useState<string[]>([]);
   const [merchantType, setMerchantType] = useState<string | null>(null);
   const [marketplaceEligible, setMarketplaceEligible] = useState(false);
   const [currencyCode, setCurrencyCode] = useState('NGN');
+
+  // AI Product Agent
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiDraft, setAiDraft] = useState<AIDraft | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,12 +112,15 @@ export default function AddProductPage() {
 
         const { data: merchants, error: merchantError } = await supabase
           .from('merchants')
-          .select('id, merchant_type, is_active, is_verified, payment_receiving_status, is_on_marketplace, currency_code')
+          .select(
+            'id, merchant_type, is_active, is_verified, payment_receiving_status, is_on_marketplace, currency_code'
+          )
           .eq('user_id', user.id);
 
         if (merchantError) throw merchantError;
 
         const merchantList = (merchants || []) as Merchant[];
+
         const merchant =
           merchantList.find((item) => item.id === activeMerchantId) ||
           merchantList[0];
@@ -111,11 +128,12 @@ export default function AddProductPage() {
         if (!cancelled && merchant) {
           setCurrencyCode(merchant.currency_code || 'NGN');
           setMerchantType(merchant.merchant_type || 'physical');
+
           setMarketplaceEligible(
             merchant.is_active === true &&
-            merchant.is_verified === true &&
-            merchant.payment_receiving_status === 'ACTIVE' &&
-            merchant.is_on_marketplace === true
+              merchant.is_verified === true &&
+              merchant.payment_receiving_status === 'ACTIVE' &&
+              merchant.is_on_marketplace === true
           );
         }
 
@@ -133,7 +151,8 @@ export default function AddProductPage() {
             ...new Set(
               products
                 .map((product: { category: string | null }) => product.category)
-                .filter((category): category is string => Boolean(category))
+                .filter((category): category is string => Boolean(category)
+              ),
             ),
           ];
 
@@ -150,6 +169,96 @@ export default function AddProductPage() {
       cancelled = true;
     };
   }, [supabase]);
+
+  // ==========================================
+  // AI PRODUCT LISTING AGENT
+  // ==========================================
+
+  const handleProductAI = async () => {
+    if (aiLoading || uploading) return;
+
+    setAiLoading(true);
+    setAiDraft(null);
+
+    try {
+      const {
+        data: { session },
+        error: authError,
+      } = await supabase.auth.getSession();
+
+      if (authError) throw authError;
+
+      if (!session?.access_token) {
+        throw new Error('Your session has expired. Please sign in again.');
+      }
+
+      const response = await fetch('/api/product-agent', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          instruction: aiPrompt,
+          images: images.map((image) => image.url),
+          current: {
+            name: form.name,
+            description: form.description,
+            category: form.category,
+            price: form.price,
+            currency: currencyCode,
+          },
+          categories: existingCategories,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.error || 'The AI could not generate your listing.'
+        );
+      }
+
+      setAiDraft(data.product);
+
+      toast.success('AI product draft generated successfully!');
+    } catch (error) {
+      console.error('Product AI error:', error);
+
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'AI product generation failed.'
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const applyAIDraft = () => {
+    if (!aiDraft) return;
+
+    setForm((previous) => ({
+      ...previous,
+      name: aiDraft.name || previous.name,
+      description: aiDraft.description || previous.description,
+      category: aiDraft.category || previous.category,
+
+      // Only suggest a price when the merchant has not entered one.
+      price:
+        aiDraft.suggested_price != null &&
+        previous.price.trim() === ''
+          ? String(aiDraft.suggested_price)
+          : previous.price,
+    }));
+
+    toast.success('AI draft applied! Review your product before publishing.');
+  };
+
+  // ==========================================
+  // IMAGE UPLOAD
+  // ==========================================
 
   const handleImageUpload = async (selectedFiles: FileList | null) => {
     if (!selectedFiles || selectedFiles.length === 0) {
@@ -199,8 +308,6 @@ export default function AddProductPage() {
         }
 
         const contentType = IMAGE_TYPES[extension];
-
-        // Use a user-specific folder, compatible with user-folder storage rules.
         const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
 
         const { data: uploadData, error: uploadError } = await supabase.storage
@@ -212,12 +319,7 @@ export default function AddProductPage() {
           });
 
         if (uploadError) {
-          console.error('Supabase image upload failed:', {
-            file: file.name,
-            message: uploadError.message,
-            name: uploadError.name,
-          });
-
+          console.error('Supabase image upload failed:', uploadError);
           failures.push(`${file.name}: ${uploadError.message}`);
           continue;
         }
@@ -225,9 +327,7 @@ export default function AddProductPage() {
         const uploadedPath = uploadData?.path;
 
         if (!uploadedPath) {
-          failures.push(
-            `${file.name}: Supabase uploaded no file path. Please try again.`
-          );
+          failures.push(`${file.name}: Supabase uploaded no file path.`);
           continue;
         }
 
@@ -246,6 +346,9 @@ export default function AddProductPage() {
       if (uploadedImages.length > 0) {
         setImages((previous) => [...previous, ...uploadedImages]);
 
+        // Clear the previous AI draft so it can analyze the new photos.
+        setAiDraft(null);
+
         toast.success(
           `${uploadedImages.length} photo${
             uploadedImages.length === 1 ? '' : 's'
@@ -254,14 +357,16 @@ export default function AddProductPage() {
       }
 
       if (failures.length > 0) {
-        console.error('Image upload failure details:', failures);
+        console.error('Image upload failures:', failures);
 
         toast.error(failures.slice(0, 2).join(' '), {
           duration: 8000,
         });
 
         if (failures.length > 2) {
-          toast.error(`${failures.length - 2} more image(s) could not be uploaded.`);
+          toast.error(
+            `${failures.length - 2} more image(s) could not be uploaded.`
+          );
         }
       }
 
@@ -275,6 +380,7 @@ export default function AddProductPage() {
           : 'An unexpected error occurred.';
 
       console.error('Image upload error:', error);
+
       toast.error(`Image upload failed: ${message}`, {
         duration: 8000,
       });
@@ -288,13 +394,21 @@ export default function AddProductPage() {
   };
 
   const removeImage = (index: number) => {
-    setImages((previous) => previous.filter((_, imageIndex) => imageIndex !== index));
+    setImages((previous) =>
+      previous.filter((_, imageIndex) => imageIndex !== index)
+    );
+
+    setAiDraft(null);
   };
+
+  // ==========================================
+  // PUBLISH PRODUCT
+  // ==========================================
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (saving || uploading) return;
+    if (saving || uploading || aiLoading) return;
 
     const productName = form.name.trim();
     const price = Number(form.price);
@@ -304,12 +418,15 @@ export default function AddProductPage() {
       return;
     }
 
-    if (form.price.trim() === '' || !Number.isFinite(price) || price < 0) {
+    if (
+      form.price.trim() === '' ||
+      !Number.isFinite(price) ||
+      price < 0
+    ) {
       toast.error('Please enter a valid product price.');
       return;
     }
 
-    // Flash Deal validation
     let flashDealPrice: number | null = null;
     let flashDealEndsAt: string | null = null;
 
@@ -332,8 +449,10 @@ export default function AddProductPage() {
 
       const days = parseInt(form.flash_deal_days, 10) || 7;
       const ends = new Date();
+
       ends.setDate(ends.getDate() + days);
       ends.setHours(23, 59, 59, 999);
+
       flashDealEndsAt = ends.toISOString();
     }
 
@@ -358,12 +477,15 @@ export default function AddProductPage() {
 
       const { data: merchants, error: merchantError } = await supabase
         .from('merchants')
-        .select('id, merchant_type, is_active, is_verified, payment_receiving_status, is_on_marketplace, currency_code')
+        .select(
+          'id, merchant_type, is_active, is_verified, payment_receiving_status, is_on_marketplace, currency_code'
+        )
         .eq('user_id', user.id);
 
       if (merchantError) throw merchantError;
 
       const merchantList = (merchants || []) as Merchant[];
+
       const merchant =
         merchantList.find((item) => item.id === activeMerchantId) ||
         merchantList[0];
@@ -392,14 +514,14 @@ export default function AddProductPage() {
         is_digital: isDigital,
         is_active: true,
         show_in_storefront: form.show_in_storefront,
-        show_in_marketplace: form.show_in_marketplace && canPublishToMarketplace,
+        show_in_marketplace:
+          form.show_in_marketplace && canPublishToMarketplace,
         merchant_id: merchant.id,
         stock: form.track_inventory
           ? Math.max(0, parseInt(form.stock.toString(), 10) || 0)
           : 999999,
         track_inventory: form.track_inventory,
         allow_backorders: form.allow_backorders,
-        // Flash Deal
         is_flash_deal: form.is_flash_deal,
         flash_deal_price: form.is_flash_deal ? flashDealPrice : null,
         flash_deal_ends_at: form.is_flash_deal ? flashDealEndsAt : null,
@@ -416,6 +538,7 @@ export default function AddProductPage() {
           ? 'Product created and added to Flash Deals!'
           : 'Product created successfully!'
       );
+
       router.push('/dashboard/products');
       router.refresh();
     } catch (error: unknown) {
@@ -425,6 +548,7 @@ export default function AddProductPage() {
           : 'An unexpected error occurred.';
 
       console.error('Product creation failed:', error);
+
       toast.error(`Failed to create product: ${message}`);
     } finally {
       setSaving(false);
@@ -440,7 +564,11 @@ export default function AddProductPage() {
       </h1>
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Product Images */}
+
+        {/* ================================== */}
+        {/* PRODUCT IMAGES */}
+        {/* ================================== */}
+
         <div>
           <label className="mb-2 block text-sm font-medium text-gray-700">
             Product Images {images.length > 0 && `(${images.length})`}
@@ -459,10 +587,7 @@ export default function AddProductPage() {
                     className="absolute inset-0 h-full w-full object-cover"
                     loading="eager"
                     onError={(event) => {
-                      console.error(
-                        'Product image failed to display. Check the URL and bucket access:',
-                        img.url
-                      );
+                      console.error('Product image failed:', img.url);
 
                       event.currentTarget.style.display = 'none';
 
@@ -530,6 +655,7 @@ export default function AddProductPage() {
             className="flex h-36 w-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-purple-300 bg-gray-50 transition-colors hover:border-purple-500 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <span className="text-3xl">📷</span>
+
             <span className="mt-2 text-sm font-bold text-gray-700">
               {uploading
                 ? 'Uploading...'
@@ -537,22 +663,201 @@ export default function AddProductPage() {
                   ? 'Tap to add photos'
                   : 'Add more photos'}
             </span>
+
             <span className="mt-1 text-xs text-gray-500">
               Select one or more photos from your phone
             </span>
           </button>
 
           <p className="mt-2 text-xs text-gray-500">
-            Supported formats: JPG, PNG, WebP, GIF and AVIF. Maximum 5 MB per
-            image.
+            Supported formats: JPG, PNG, WebP, GIF and AVIF.
+            Maximum 5 MB per image.
           </p>
         </div>
 
-        {/* Category */}
+        {/* ================================== */}
+        {/* AI PRODUCT AGENT */}
+        {/* ================================== */}
+
+        <section className="overflow-hidden rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 to-white shadow-sm">
+          <div className="p-5">
+            <div className="flex items-start gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-violet-600 text-2xl text-white">
+                ✨
+              </div>
+
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">
+                  AI Product Listing Agent
+                </h2>
+
+                <p className="mt-1 text-sm text-gray-600">
+                  Let AI turn your product photos and simple information
+                  into a professional listing that attracts customers.
+                </p>
+              </div>
+            </div>
+
+            <textarea
+              value={aiPrompt}
+              onChange={(event) => setAiPrompt(event.target.value)}
+              rows={4}
+              placeholder="Tell AI about your product. Example: This is a ladies handbag. It's available in black and brown. Make the description attractive to Nigerian customers..."
+              className="mt-4 w-full rounded-xl border border-violet-200 bg-white px-3 py-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-violet-500"
+            />
+
+            <button
+              type="button"
+              onClick={() => void handleProductAI()}
+              disabled={aiLoading || uploading}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-3 font-bold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {aiLoading ? (
+                <>⏳ AI is working on your product...</>
+              ) : (
+                <>✨ Generate Product Listing</>
+              )}
+            </button>
+
+            <p className="mt-2 text-xs text-gray-500">
+              AI uses your photos and details to create a draft.
+              You review and approve everything before publishing.
+            </p>
+          </div>
+
+          {/* AI RESULTS */}
+          {aiDraft && (
+            <div className="border-t border-violet-200 bg-white p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="font-bold text-gray-900">
+                  Your AI-generated draft
+                </h3>
+
+                <span className="rounded-full bg-violet-100 px-2 py-1 text-xs font-semibold text-violet-700">
+                  Draft
+                </span>
+              </div>
+
+              {aiDraft.name && (
+                <div className="mb-4">
+                  <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
+                    Product Name
+                  </label>
+
+                  <p className="rounded-lg bg-gray-50 p-3 text-sm font-semibold text-gray-900">
+                    {aiDraft.name}
+                  </p>
+                </div>
+              )}
+
+              {aiDraft.category && (
+                <div className="mb-4">
+                  <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
+                    Suggested Category
+                  </label>
+
+                  <p className="rounded-lg bg-gray-50 p-3 text-sm text-gray-900">
+                    {aiDraft.category}
+                  </p>
+                </div>
+              )}
+
+              {aiDraft.description && (
+                <div className="mb-4">
+                  <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
+                    Product Description
+                  </label>
+
+                  <p className="whitespace-pre-wrap rounded-lg bg-gray-50 p-3 text-sm leading-relaxed text-gray-800">
+                    {aiDraft.description}
+                  </p>
+                </div>
+              )}
+
+              {aiDraft.suggested_price != null && (
+                <div className="mb-4">
+                  <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
+                    Suggested Price
+                  </label>
+
+                  <p className="rounded-lg bg-gray-50 p-3 font-bold text-gray-900">
+                    {currencyCode}{' '}
+                    {aiDraft.suggested_price.toLocaleString()}
+                  </p>
+
+                  <p className="mt-1 text-xs text-gray-500">
+                    Suggested only. You decide the final selling price.
+                  </p>
+                </div>
+              )}
+
+              {aiDraft.selling_points &&
+                aiDraft.selling_points.length > 0 && (
+                  <div className="mb-4">
+                    <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
+                      Selling Points
+                    </label>
+
+                    <ul className="space-y-1 rounded-lg bg-gray-50 p-3 text-sm text-gray-800">
+                      {aiDraft.selling_points.map((point, index) => (
+                        <li key={index}>• {point}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+              {aiDraft.keywords &&
+                aiDraft.keywords.length > 0 && (
+                  <div className="mb-4">
+                    <label className="mb-1 block text-xs font-bold uppercase text-gray-500">
+                      Search Keywords
+                    </label>
+
+                    <div className="flex flex-wrap gap-2">
+                      {aiDraft.keywords.map((keyword, index) => (
+                        <span
+                          key={index}
+                          className="rounded-full bg-violet-100 px-2.5 py-1 text-xs text-violet-800"
+                        >
+                          {keyword}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+              <button
+                type="button"
+                onClick={applyAIDraft}
+                className="w-full rounded-xl bg-gray-900 px-4 py-3 font-bold text-white hover:bg-gray-800"
+              >
+                Apply AI Draft to Product Form
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAiDraft(null);
+                  void handleProductAI();
+                }}
+                disabled={aiLoading}
+                className="mt-2 w-full rounded-xl border border-violet-200 px-4 py-3 text-sm font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50"
+              >
+                Regenerate Draft
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* ================================== */}
+        {/* CATEGORY */}
+        {/* ================================== */}
+
         <div>
           <label className="mb-1 block text-sm font-medium text-gray-700">
             Category (Optional)
           </label>
+
           <input
             list="categories"
             value={form.category}
@@ -562,6 +867,7 @@ export default function AddProductPage() {
             placeholder="e.g., Men clothes, Summer Sale..."
             className="w-full rounded-lg border border-gray-300 px-3 py-3 outline-none focus:ring-2 focus:ring-purple-500"
           />
+
           <datalist id="categories">
             {existingCategories.map((category) => (
               <option key={category} value={category} />
@@ -569,11 +875,13 @@ export default function AddProductPage() {
           </datalist>
         </div>
 
-        {/* Product Name */}
+        {/* PRODUCT NAME */}
+
         <div>
           <label className="mb-1 block text-sm font-medium text-gray-700">
             Product Name *
           </label>
+
           <input
             required
             value={form.name}
@@ -584,11 +892,13 @@ export default function AddProductPage() {
           />
         </div>
 
-        {/* Normal Price */}
+        {/* NORMAL PRICE */}
+
         <div>
           <label className="mb-1 block text-sm font-medium text-gray-700">
             Normal Price ({currencyCode}) *
           </label>
+
           <input
             required
             type="number"
@@ -600,28 +910,46 @@ export default function AddProductPage() {
             }
             className="w-full rounded-lg border border-gray-300 px-3 py-3 outline-none focus:ring-2 focus:ring-purple-500"
           />
+
           <p className="mt-1 text-xs text-gray-500">
             This is the price shown everywhere except Flash Deals.
           </p>
         </div>
 
-        {/* Product Visibility */}
-        <div className="rounded-2xl border border-purple-200 bg-purple-50 p-5 space-y-4">
+        {/* VISIBILITY */}
+
+        <div className="space-y-4 rounded-2xl border border-purple-200 bg-purple-50 p-5">
           <div>
-            <h3 className="font-bold text-gray-900">Where should this product appear?</h3>
-            <p className="mt-1 text-xs text-gray-600">Choose the places where customers can discover this product.</p>
+            <h3 className="font-bold text-gray-900">
+              Where should this product appear?
+            </h3>
+
+            <p className="mt-1 text-xs text-gray-600">
+              Choose where customers can discover this product.
+            </p>
           </div>
 
           <label className="flex items-start gap-3">
             <input
               type="checkbox"
               checked={form.show_in_storefront}
-              onChange={(event) => setForm({ ...form, show_in_storefront: event.target.checked })}
+              onChange={(event) =>
+                setForm({
+                  ...form,
+                  show_in_storefront: event.target.checked,
+                })
+              }
               className="mt-1 h-5 w-5 rounded text-purple-600"
             />
+
             <span>
-              <span className="block text-sm font-semibold text-gray-900">Show in my Storefront</span>
-              <span className="block text-xs text-gray-500">Customers can find it in your own online store.</span>
+              <span className="block text-sm font-semibold text-gray-900">
+                Show in my Storefront
+              </span>
+
+              <span className="block text-xs text-gray-500">
+                Customers can find it in your own online store.
+              </span>
             </span>
           </label>
 
@@ -630,11 +958,20 @@ export default function AddProductPage() {
               type="checkbox"
               checked={marketplaceEligible && form.show_in_marketplace}
               disabled={!marketplaceEligible}
-              onChange={(event) => setForm({ ...form, show_in_marketplace: event.target.checked })}
+              onChange={(event) =>
+                setForm({
+                  ...form,
+                  show_in_marketplace: event.target.checked,
+                })
+              }
               className="mt-1 h-5 w-5 rounded text-purple-600 disabled:opacity-40"
             />
+
             <span>
-              <span className="block text-sm font-semibold text-gray-900">Show in OrizzonCart Marketplace</span>
+              <span className="block text-sm font-semibold text-gray-900">
+                Show in OrizzonCart Marketplace
+              </span>
+
               <span className="block text-xs text-gray-500">
                 {marketplaceEligible
                   ? 'Customers can discover it across the marketplace.'
@@ -644,7 +981,8 @@ export default function AddProductPage() {
           </label>
         </div>
 
-        {/* Flash Deal */}
+        {/* FLASH DEAL */}
+
         <div className="rounded-2xl border-2 border-orange-200 bg-orange-50 p-5">
           <div className="mb-4 flex items-center gap-3">
             <input
@@ -652,10 +990,14 @@ export default function AddProductPage() {
               id="is_flash_deal"
               checked={form.is_flash_deal}
               onChange={(event) =>
-                setForm({ ...form, is_flash_deal: event.target.checked })
+                setForm({
+                  ...form,
+                  is_flash_deal: event.target.checked,
+                })
               }
               className="h-5 w-5 rounded text-orange-600"
             />
+
             <label htmlFor="is_flash_deal" className="font-bold text-gray-900">
               ⚡ Add to Flash Deals
             </label>
@@ -667,17 +1009,22 @@ export default function AddProductPage() {
                 <label className="mb-1 block text-sm font-medium text-gray-700">
                   Flash Deal Price ({currencyCode}) *
                 </label>
+
                 <input
                   type="number"
                   min="0"
                   step="any"
                   value={form.flash_deal_price}
                   onChange={(event) =>
-                    setForm({ ...form, flash_deal_price: event.target.value })
+                    setForm({
+                      ...form,
+                      flash_deal_price: event.target.value,
+                    })
                   }
                   placeholder="Must be lower than normal price"
                   className="w-full rounded-lg border border-gray-300 px-3 py-3 outline-none focus:ring-2 focus:ring-orange-500"
                 />
+
                 <p className="mt-1 text-xs text-gray-500">
                   Only shown inside the Flash Deals section.
                 </p>
@@ -687,10 +1034,14 @@ export default function AddProductPage() {
                 <label className="mb-1 block text-sm font-medium text-gray-700">
                   Deal Duration
                 </label>
+
                 <select
                   value={form.flash_deal_days}
                   onChange={(event) =>
-                    setForm({ ...form, flash_deal_days: event.target.value })
+                    setForm({
+                      ...form,
+                      flash_deal_days: event.target.value,
+                    })
                   }
                   className="w-full rounded-lg border border-gray-300 px-3 py-3 outline-none focus:ring-2 focus:ring-orange-500"
                 >
@@ -703,13 +1054,15 @@ export default function AddProductPage() {
           )}
         </div>
 
-        {/* Description */}
+        {/* DESCRIPTION */}
+
         <div>
           <label className="mb-1 block text-sm font-medium text-gray-700">
             Description
           </label>
+
           <textarea
-            rows={3}
+            rows={5}
             value={form.description}
             onChange={(event) =>
               setForm({ ...form, description: event.target.value })
@@ -718,7 +1071,8 @@ export default function AddProductPage() {
           />
         </div>
 
-        {/* Inventory */}
+        {/* INVENTORY */}
+
         <div className="border-t pt-6">
           <h3 className="mb-4 text-lg font-bold text-gray-900">
             Inventory Management
@@ -737,6 +1091,7 @@ export default function AddProductPage() {
               }
               className="h-5 w-5 rounded text-purple-600"
             />
+
             <label
               htmlFor="trackInventory"
               className="font-medium text-gray-700"
@@ -751,6 +1106,7 @@ export default function AddProductPage() {
                 <label className="mb-1 block text-sm font-medium text-gray-700">
                   Stock Quantity
                 </label>
+
                 <input
                   type="number"
                   min="0"
@@ -779,6 +1135,7 @@ export default function AddProductPage() {
                   }
                   className="h-5 w-5 rounded text-purple-600"
                 />
+
                 <label
                   htmlFor="allowBackorders"
                   className="font-medium text-gray-700"
@@ -790,7 +1147,8 @@ export default function AddProductPage() {
           )}
         </div>
 
-        {/* Digital Product */}
+        {/* DIGITAL PRODUCT */}
+
         {showDigitalOption && (
           <div className="flex items-center gap-3">
             <input
@@ -798,20 +1156,25 @@ export default function AddProductPage() {
               id="is_digital"
               checked={form.is_digital}
               onChange={(event) =>
-                setForm({ ...form, is_digital: event.target.checked })
+                setForm({
+                  ...form,
+                  is_digital: event.target.checked,
+                })
               }
               className="h-5 w-5 rounded text-purple-600"
             />
+
             <label htmlFor="is_digital" className="font-medium text-gray-700">
               This is a digital product (download)
             </label>
           </div>
         )}
 
-        {/* Submit */}
+        {/* PUBLISH */}
+
         <button
           type="submit"
-          disabled={saving || uploading}
+          disabled={saving || uploading || aiLoading}
           className="w-full rounded-xl bg-purple-600 py-3 font-bold text-white hover:bg-purple-700 disabled:opacity-50"
         >
           {saving ? 'Publishing...' : 'Publish Product 🚀'}
