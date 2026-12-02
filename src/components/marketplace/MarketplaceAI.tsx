@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { createClient } from '@/lib/supabase/client';
 
 type MerchantStep = 'business' | 'stage' | 'complete';
 type AssistantView = 'questions' | 'merchant';
@@ -109,6 +110,28 @@ export function MarketplaceAI() {
   function chooseShopper() {
     setOpen(false);
     router.push('/marketplace/categories');
+  }
+
+  async function continueToMerchant() {
+    setOpen(false);
+    const supabase = createClient();
+
+    try {
+      const { data } = await supabase.auth.getUser();
+
+      if (!data.user) {
+        router.push('/login?next=/dashboard');
+        return;
+      }
+
+      const { getClientActiveMerchant } = await import('@/lib/active-merchant-client');
+      const merchant = await getClientActiveMerchant(supabase, data.user.id);
+
+      router.push(merchant ? '/dashboard' : '/onboarding');
+    } catch (error) {
+      console.error('Merchant destination lookup failed:', error);
+      router.push('/onboarding');
+    }
   }
 
   function submitMerchantAnswer(event: React.FormEvent<HTMLFormElement>) {
@@ -254,10 +277,10 @@ export function MarketplaceAI() {
                 {merchantStep === 'complete' && (
                   <button
                     type="button"
-                    onClick={closePrompt}
+                    onClick={continueToMerchant}
                     className="w-full rounded-xl bg-purple-700 p-3 text-sm font-bold text-white hover:bg-purple-800"
                   >
-                    Continue to Merchant navigation
+                    Continue to Merchant
                   </button>
                 )}
 
