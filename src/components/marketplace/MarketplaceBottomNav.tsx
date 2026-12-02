@@ -93,7 +93,7 @@ export function MarketplaceBottomNav({ active }: { active?: string }) {
     <>
       <Link
         href="/invite/join"
-        className="fixed right-3 bottom-20 z-[60] rounded-full border border-purple-200 bg-white px-4 py-2.5 text-[11px] font-extrabold text-purple-800 shadow-xl hover:bg-purple-50"
+        className="fixed right-3 bottom-[104px] z-[60] inline-flex items-center justify-center whitespace-nowrap px-1 py-0.5 text-[10px] leading-4 font-semibold text-purple-700 hover:underline"
       >
         Invite & Earn
       </Link>

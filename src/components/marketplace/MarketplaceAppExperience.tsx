@@ -178,9 +178,9 @@ export function MarketplaceAppExperience() {
         <button
           type="button"
           onClick={() => setShowPopup(true)}
-          className="fixed right-[122px] bottom-20 z-[60] px-4 py-2.5 rounded-full bg-blue-600 text-white text-[11px] font-extrabold shadow-xl hover:bg-blue-700 border border-white/20"
+          className="fixed right-3 bottom-20 z-[60] inline-flex items-center justify-center whitespace-nowrap px-1 py-0.5 text-[10px] leading-4 font-semibold text-blue-700 hover:underline"
         >
-          📲 Install App
+          Install App
         </button>
       )}
     </>
