@@ -98,7 +98,7 @@ export function MarketplaceAppExperience() {
       type="button"
       onClick={() => void install()}
       disabled={installing}
-      className="fixed right-3 bottom-20 z-[60] inline-flex items-center justify-center whitespace-nowrap px-1 py-0.5 text-[10px] leading-4 font-semibold text-blue-700 hover:underline disabled:opacity-60"
+      className="fixed right-3 bottom-20 z-[60] inline-flex items-center justify-center whitespace-nowrap rounded-full border border-blue-200 bg-blue-700 px-2.5 py-1 text-[11px] leading-4 font-bold text-white shadow-lg hover:bg-blue-800 disabled:opacity-60"
     >
       {installing ? 'Installing…' : 'Install App'}
     </button>
