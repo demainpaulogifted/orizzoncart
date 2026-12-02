@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { MarketplaceCartButton } from '@/components/MarketplaceCartButton';
+import { MarketplaceAI } from '@/components/marketplace/MarketplaceAI';
 
 export function MarketplaceBottomNav({ active }: { active?: string }) {
   const router = useRouter();
@@ -91,6 +92,7 @@ export function MarketplaceBottomNav({ active }: { active?: string }) {
 
   return (
     <>
+      <MarketplaceAI />
       <Link
         href="/invite/join"
         className="fixed right-3 bottom-[108px] z-[60] inline-flex items-center justify-center whitespace-nowrap rounded-full border border-purple-200 bg-purple-700 px-2.5 py-1 text-[11px] leading-4 font-bold text-white shadow-lg hover:bg-purple-800"
