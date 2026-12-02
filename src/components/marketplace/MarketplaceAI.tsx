@@ -12,8 +12,8 @@ function welcomeMessage(role: Role): Message {
   return {
     role: 'assistant',
     content: role === 'business'
-      ? 'Welcome, business owner! Your existing OrizzonCart Business Agent can help with your store, products, orders, sales and business insights. Open it below to continue.'
-      : 'Welcome to OrizzonCart! I can help you discover products and stores, explore categories and understand how to use the marketplace. What are you looking for?',
+      ? 'OrizzonCart helps you sell more by connecting your products with shoppers looking for what you offer. Tap Merchant at the bottom of your screen to sign up or log in, complete your store setup and manage your business from your merchant dashboard.'
+      : 'Welcome to OrizzonCart! Tell me what you want to buy and I will help you find it in the marketplace.',
   };
 }
 
@@ -45,6 +45,7 @@ export function MarketplaceAI() {
   const [message, setMessage] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
+  const [lastSearch, setLastSearch] = useState('');
 
   useEffect(() => {
     try {
@@ -55,6 +56,19 @@ export function MarketplaceAI() {
       }
     } catch {
       // Continue without saved preferences when browser storage is unavailable.
+    }
+
+    try {
+      if (sessionStorage.getItem('orizzoncart_ai_prompt_seen') !== '1') {
+        const timer = window.setTimeout(() => {
+          setOpen(true);
+          sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1');
+        }, 4000);
+
+        return () => window.clearTimeout(timer);
+      }
+    } catch {
+      // The AI icon remains available if session storage is unavailable.
     }
   }, []);
 
@@ -90,9 +104,10 @@ export function MarketplaceAI() {
         throw new Error(data.error || 'The marketplace assistant is temporarily unavailable.');
       }
 
+      setLastSearch(question);
       setMessages([...nextMessages, {
         role: 'assistant',
-        content: data.reply || 'I could not find an answer. Please try asking another marketplace question.',
+        content: data.reply || 'I could not find an answer. Try searching the marketplace directly.',
       }]);
     } catch (error) {
       setMessages([...nextMessages, {
@@ -108,7 +123,12 @@ export function MarketplaceAI() {
     <>
       <button
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          setOpen(!open);
+          if (!open) {
+            try { sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1'); } catch {}
+          }
+        }}
         aria-label="Open OrizzonCart AI assistant"
         aria-expanded={open}
         className="fixed right-3 bottom-[158px] z-[70] flex h-12 w-12 items-center justify-center rounded-full border-2 border-white bg-white shadow-xl ring-1 ring-purple-100 transition hover:scale-105"
@@ -129,7 +149,10 @@ export function MarketplaceAI() {
                 <p className="text-[10px] text-white/85">Your marketplace guide</p>
               </div>
             </div>
-            <button type="button" onClick={() => setOpen(false)} className="rounded-full px-2 py-1 text-xl" aria-label="Close assistant">×</button>
+            <button type="button" onClick={() => {
+              setOpen(false);
+              try { sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1'); } catch {}
+            }} className="rounded-full px-2 py-1 text-xl" aria-label="Close assistant">×</button>
           </header>
 
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
@@ -155,13 +178,25 @@ export function MarketplaceAI() {
                 ))}
                 {loading && <p className="text-xs text-gray-500">OrizzonCart AI is thinking…</p>}
 
-                {role === 'business' && (
+                {role === 'shopper' && lastSearch && (
                   <button
                     type="button"
-                    onClick={() => router.push('/dashboard/business-agent')}
+                    onClick={() => {
+                      const ignored = new Set([
+                        'i', 'me', 'a', 'an', 'the', 'please', 'find', 'show',
+                        'want', 'looking', 'for', 'need', 'buy', 'get', 'some',
+                        'can', 'you', 'help', 'search', 'marketplace', 'product',
+                        'products', 'where', 'is', 'are', 'do', 'have', 'with',
+                      ]);
+                      const terms = lastSearch.toLowerCase()
+                        .match(/[a-z0-9]+/g)?.filter((word) => !ignored.has(word)) || [];
+                      const query = terms.slice(0, 6).join(' ') || lastSearch;
+                      router.push('/marketplace/categories?q=' + encodeURIComponent(query));
+                      setOpen(false);
+                    }}
                     className="w-full rounded-xl bg-purple-700 p-3 text-sm font-bold text-white"
                   >
-                    Open my existing Business Agent →
+                    🔍 Find products in the marketplace →
                   </button>
                 )}
 
