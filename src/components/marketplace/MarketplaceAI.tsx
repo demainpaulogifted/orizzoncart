@@ -3,19 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
-type Role = 'shopper' | 'business';
-type Message = { role: 'user' | 'assistant'; content: string };
-
-const STORAGE_KEY = 'orizzoncart_marketplace_ai_role';
-
-function welcomeMessage(role: Role): Message {
-  return {
-    role: 'assistant',
-    content: role === 'business'
-      ? 'OrizzonCart helps you sell more by connecting your products with shoppers looking for what you offer. Tap Merchant at the bottom of your screen to sign up or log in, complete your store setup and manage your business from your merchant dashboard.'
-      : 'Welcome to OrizzonCart! Tell me what you want to buy and I will help you find it in the marketplace.',
-  };
-}
+const BUSINESS_KEY = 'orizzoncart_marketplace_ai_role';
 
 function GeminiMark() {
   return (
@@ -38,98 +26,105 @@ function GeminiMark() {
   );
 }
 
+function SendIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+      <path d="M2.4 20.3 22 12 2.4 3.7l.1 6.5 13.1 1.8-13.1 1.8-.1 6.5Z" />
+    </svg>
+  );
+}
+
 export function MarketplaceAI() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [role, setRole] = useState<Role | null>(null);
-  const [message, setMessage] = useState('');
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [lastSearch, setLastSearch] = useState('');
+  const [firstText, setFirstText] = useState('');
+  const [secondText, setSecondText] = useState('');
+  const [typingComplete, setTypingComplete] = useState(false);
+
+  const firstQuestion = 'Are you a business owner?';
+  const secondQuestion = 'Are you a shopper?';
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved === 'shopper' || saved === 'business') {
-        setRole(saved);
-        setMessages([welcomeMessage(saved)]);
-      }
-    } catch {
-      // Continue without saved preferences when browser storage is unavailable.
-    }
+    let timer: ReturnType<typeof setTimeout>;
 
     try {
       if (sessionStorage.getItem('orizzoncart_ai_prompt_seen') !== '1') {
-        const timer = window.setTimeout(() => {
-          setOpen(true);
-          sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1');
-        }, 4000);
-
-        return () => window.clearTimeout(timer);
+        timer = setTimeout(() => setOpen(true), 4000);
       }
     } catch {
-      // The AI icon remains available if session storage is unavailable.
+      timer = setTimeout(() => setOpen(true), 4000);
     }
+
+    return () => clearTimeout(timer);
   }, []);
 
-  function chooseRole(next: Role) {
-    setRole(next);
-    setMessages([welcomeMessage(next)]);
+  useEffect(() => {
+    if (!open) return;
+
+    let index = 0;
+    let interval: ReturnType<typeof setInterval>;
+
+    setFirstText('');
+    setSecondText('');
+    setTypingComplete(false);
+
+    interval = setInterval(() => {
+      if (index < firstQuestion.length) {
+        setFirstText(firstQuestion.slice(0, index + 1));
+        index++;
+        return;
+      }
+
+      if (index < firstQuestion.length + secondQuestion.length) {
+        const secondIndex = index - firstQuestion.length;
+        setSecondText(secondQuestion.slice(0, secondIndex + 1));
+        index++;
+        return;
+      }
+
+      setTypingComplete(true);
+      clearInterval(interval);
+    }, 55);
+
+    return () => clearInterval(interval);
+  }, [open]);
+
+  function closePrompt() {
+    setOpen(false);
     try {
-      localStorage.setItem(STORAGE_KEY, next);
+      sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1');
     } catch {
-      // Role selection still works for this session.
+      // The close action still works without session storage.
     }
   }
 
-  async function sendMessage() {
-    const question = message.trim();
-    if (!question || loading || role !== 'shopper') return;
-
-    const nextMessages = [...messages, { role: 'user' as const, content: question }];
-    setMessages(nextMessages);
-    setMessage('');
-    setLoading(true);
-
+  function chooseBusiness() {
     try {
-      const response = await fetch('/api/marketplace-ai', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: question }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'The marketplace assistant is temporarily unavailable.');
-      }
-
-      setLastSearch(question);
-      setMessages([...nextMessages, {
-        role: 'assistant',
-        content: data.reply || 'I could not find an answer. Try searching the marketplace directly.',
-      }]);
-    } catch (error) {
-      setMessages([...nextMessages, {
-        role: 'assistant',
-        content: error instanceof Error ? error.message : 'Please try again shortly.',
-      }]);
-    } finally {
-      setLoading(false);
+      localStorage.setItem(BUSINESS_KEY, 'business');
+      sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1');
+    } catch {
+      // Merchant navigation remains available.
     }
+    setOpen(false);
+  }
+
+  function chooseShopper() {
+    try {
+      localStorage.setItem(BUSINESS_KEY, 'shopper');
+      sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1');
+    } catch {
+      // Marketplace search remains available.
+    }
+    setOpen(false);
+    router.push('/marketplace/categories');
   }
 
   return (
     <>
       <button
         type="button"
-        onClick={() => {
-          setOpen(!open);
-          if (!open) {
-            try { sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1'); } catch {}
-          }
-        }}
-        aria-label="Open OrizzonCart AI assistant"
+        onClick={() => setOpen((previous) => !previous)}
+        aria-label="Open OrizzonCart AI"
         aria-expanded={open}
         className="fixed right-3 bottom-[158px] z-[70] flex h-12 w-12 items-center justify-center rounded-full border-2 border-white bg-white shadow-xl ring-1 ring-purple-100 transition hover:scale-105"
       >
@@ -138,101 +133,64 @@ export function MarketplaceAI() {
 
       {open && (
         <section
-          className="fixed bottom-[214px] right-3 z-[80] flex max-h-[min(70vh,560px)] w-[min(370px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl"
-          aria-label="OrizzonCart AI assistant"
+          aria-label="OrizzonCart AI questions"
+          className="fixed bottom-[214px] right-3 z-[80] w-[min(350px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 shadow-2xl"
         >
-          <header className="flex items-center justify-between bg-gradient-to-r from-[#4285F4] via-[#8E63C7] to-[#D96570] px-4 py-3 text-white">
-            <div className="flex items-center gap-2">
-              <GeminiMark />
-              <div>
-                <p className="font-extrabold">OrizzonCart AI</p>
-                <p className="text-[10px] text-white/85">Your marketplace guide</p>
-              </div>
-            </div>
-            <button type="button" onClick={() => {
-              setOpen(false);
-              try { sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1'); } catch {}
-            }} className="rounded-full px-2 py-1 text-xl" aria-label="Close assistant">×</button>
-          </header>
+          <button
+            type="button"
+            onClick={closePrompt}
+            aria-label="Close AI questions"
+            className="absolute right-3 top-2 flex h-8 w-8 items-center justify-center rounded-full text-2xl leading-none text-gray-500 transition hover:bg-gray-100 hover:text-gray-900"
+          >
+            ×
+          </button>
 
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-            {!role ? (
-              <div className="space-y-3">
-                <p className="text-sm font-bold text-gray-800">Welcome! How can I help you today?</p>
-                <p className="text-xs text-gray-500">Choose the experience that fits you.</p>
-                <button type="button" onClick={() => chooseRole('business')} className="w-full rounded-xl border border-purple-200 bg-purple-50 p-3 text-left text-sm font-bold text-purple-800">
-                  🏪 Are you a business owner?
-                  <span className="mt-1 block text-xs font-normal text-gray-600">Manage and grow your OrizzonCart business</span>
-                </button>
-                <button type="button" onClick={() => chooseRole('shopper')} className="w-full rounded-xl border border-blue-200 bg-blue-50 p-3 text-left text-sm font-bold text-blue-800">
-                  🛍️ Are you a shopper?
-                  <span className="mt-1 block text-xs font-normal text-gray-600">Find products, stores and marketplace help</span>
-                </button>
-              </div>
-            ) : (
-              <>
-                {messages.map((item, index) => (
-                  <div key={index} className={`max-w-[90%] whitespace-pre-wrap break-words rounded-xl p-3 text-xs leading-5 ${item.role === 'user' ? 'ml-auto bg-purple-700 text-white' : 'bg-gray-100 text-gray-800'}`}>
-                    {item.content}
-                  </div>
-                ))}
-                {loading && <p className="text-xs text-gray-500">OrizzonCart AI is thinking…</p>}
-
-                {role === 'shopper' && lastSearch && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const ignored = new Set([
-                        'i', 'me', 'a', 'an', 'the', 'please', 'find', 'show',
-                        'want', 'looking', 'for', 'need', 'buy', 'get', 'some',
-                        'can', 'you', 'help', 'search', 'marketplace', 'product',
-                        'products', 'where', 'is', 'are', 'do', 'have', 'with',
-                      ]);
-                      const terms = lastSearch.toLowerCase()
-                        .match(/[a-z0-9]+/g)?.filter((word) => !ignored.has(word)) || [];
-                      const query = terms.slice(0, 6).join(' ') || lastSearch;
-                      router.push('/marketplace/categories?q=' + encodeURIComponent(query));
-                      setOpen(false);
-                    }}
-                    className="w-full rounded-xl bg-purple-700 p-3 text-sm font-bold text-white"
-                  >
-                    🔍 Find products in the marketplace →
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRole(null);
-                    setMessages([]);
-                    try { localStorage.removeItem(STORAGE_KEY); } catch {}
-                  }}
-                  className="text-[11px] font-semibold text-purple-700 underline"
-                >
-                  Change my role
-                </button>
-              </>
-            )}
+          <div className="flex items-center gap-2 pr-8">
+            <GeminiMark />
+            <span className="text-sm font-extrabold text-gray-800">OrizzonCart AI</span>
           </div>
 
-          {role === 'shopper' && (
-            <form
-              onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}
-              className="flex gap-2 border-t border-gray-100 p-3"
-            >
-              <input
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-                maxLength={500}
-                placeholder="Ask about products, stores or navigation…"
-                aria-label="Ask OrizzonCart AI"
-                className="min-w-0 flex-1 rounded-full border border-gray-200 px-3 py-2 text-xs outline-none focus:border-purple-500"
-              />
-              <button type="submit" disabled={loading || !message.trim()} className="rounded-full bg-purple-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
-                Send
-              </button>
-            </form>
-          )}
+          <div className="mt-4 space-y-3">
+            <div className="flex min-h-11 items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-gray-800">
+                {firstText}
+                {!typingComplete && firstText.length < firstQuestion.length && (
+                  <span className="ml-0.5 animate-pulse">|</span>
+                )}
+              </span>
+              {firstText === firstQuestion && (
+                <button
+                  type="button"
+                  onClick={chooseBusiness}
+                  aria-label="Yes, I am a business owner"
+                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#168B50] px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#116D3E] active:scale-95"
+                >
+                  <SendIcon />
+                  YES
+                </button>
+              )}
+            </div>
+
+            <div className="flex min-h-11 items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-gray-800">
+                {secondText}
+                {firstText === firstQuestion && !typingComplete && secondText.length < secondQuestion.length && (
+                  <span className="ml-0.5 animate-pulse">|</span>
+                )}
+              </span>
+              {secondText === secondQuestion && (
+                <button
+                  type="button"
+                  onClick={chooseShopper}
+                  aria-label="Yes, I am a shopper"
+                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#168B50] px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#116D3E] active:scale-95"
+                >
+                  <SendIcon />
+                  YES
+                </button>
+              )}
+            </div>
+          </div>
         </section>
       )}
     </>
