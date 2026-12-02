@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
-const BUSINESS_KEY = 'orizzoncart_marketplace_ai_role';
+type MerchantStep = 'business' | 'stage' | 'complete';
 
 function GeminiMark() {
   return (
@@ -36,39 +36,25 @@ function SendIcon() {
 
 export function MarketplaceAI() {
   const router = useRouter();
+
   const [open, setOpen] = useState(false);
   const [firstText, setFirstText] = useState('');
   const [secondText, setSecondText] = useState('');
   const [typingComplete, setTypingComplete] = useState(false);
 
+  const [merchantStep, setMerchantStep] = useState<MerchantStep>('business');
+  const [businessType, setBusinessType] = useState('');
+  const [businessStage, setBusinessStage] = useState('');
+  const [merchantInput, setMerchantInput] = useState('');
+
   const firstQuestion = 'Are you a business owner?';
   const secondQuestion = 'Are you a shopper?';
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-
-    try {
-      if (sessionStorage.getItem('orizzoncart_ai_prompt_seen') !== '1') {
-        timer = setTimeout(() => setOpen(true), 4000);
-      }
-    } catch {
-      timer = setTimeout(() => setOpen(true), 4000);
-    }
-
-    return () => clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     if (!open) return;
 
     let index = 0;
-    let interval: ReturnType<typeof setInterval>;
-
-    setFirstText('');
-    setSecondText('');
-    setTypingComplete(false);
-
-    interval = setInterval(() => {
+    const interval = setInterval(() => {
       if (index < firstQuestion.length) {
         setFirstText(firstQuestion.slice(0, index + 1));
         index++;
@@ -91,32 +77,45 @@ export function MarketplaceAI() {
 
   function closePrompt() {
     setOpen(false);
-    try {
-      sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1');
-    } catch {
-      // The close action still works without session storage.
-    }
   }
 
   function chooseBusiness() {
-    try {
-      localStorage.setItem(BUSINESS_KEY, 'business');
-      sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1');
-    } catch {
-      // Merchant navigation remains available.
-    }
-    setOpen(false);
+    setMerchantStep('business');
+    setBusinessType('');
+    setBusinessStage('');
+    setMerchantInput('');
+    setOpen(true);
   }
 
   function chooseShopper() {
-    try {
-      localStorage.setItem(BUSINESS_KEY, 'shopper');
-      sessionStorage.setItem('orizzoncart_ai_prompt_seen', '1');
-    } catch {
-      // Marketplace search remains available.
-    }
     setOpen(false);
     router.push('/marketplace/categories');
+  }
+
+  function submitMerchantAnswer(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const answer = merchantInput.trim();
+    if (!answer) return;
+
+    if (merchantStep === 'business') {
+      setBusinessType(answer);
+      setMerchantInput('');
+      setMerchantStep('stage');
+    } else if (merchantStep === 'stage') {
+      setBusinessStage(answer);
+      setMerchantInput('');
+      setMerchantStep('complete');
+    }
+  }
+
+  function startOver() {
+    setMerchantStep('business');
+    setBusinessType('');
+    setBusinessStage('');
+    setMerchantInput('');
+    setFirstText('');
+    setSecondText('');
+    setTypingComplete(false);
   }
 
   return (
@@ -133,63 +132,124 @@ export function MarketplaceAI() {
 
       {open && (
         <section
-          aria-label="OrizzonCart AI questions"
+          aria-label="OrizzonCart AI assistant"
           className="fixed bottom-[214px] right-3 z-[80] w-[min(350px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 shadow-2xl"
         >
-          <button
-            type="button"
-            onClick={closePrompt}
-            aria-label="Close AI questions"
-            className="absolute right-3 top-2 flex h-8 w-8 items-center justify-center rounded-full text-2xl leading-none text-gray-500 transition hover:bg-gray-100 hover:text-gray-900"
-          >
-            ×
-          </button>
+          <header className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <GeminiMark />
+              <span className="text-sm font-extrabold text-gray-800">OrizzonCart AI</span>
+            </div>
+            <button
+              type="button"
+              onClick={closePrompt}
+              aria-label="Close AI assistant"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-2xl leading-none text-gray-500 transition hover:bg-gray-100 hover:text-gray-900"
+            >
+              ×
+            </button>
+          </header>
 
-          <div className="flex items-center gap-2 pr-8">
-            <GeminiMark />
-            <span className="text-sm font-extrabold text-gray-800">OrizzonCart AI</span>
-          </div>
+          <div className="mt-4">
+            {merchantStep === 'business' && !businessType ? (
+              <div className="space-y-3">
+                <div className="flex min-h-11 items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-gray-800">
+                    {firstText}
+                    {!typingComplete && firstText.length < firstQuestion.length && (
+                      <span className="ml-0.5 animate-pulse">|</span>
+                    )}
+                  </span>
+                  {firstText === firstQuestion && (
+                    <button
+                      type="button"
+                      onClick={chooseBusiness}
+                      aria-label="Yes, I am a business owner"
+                      className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#168B50] px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#116D3E]"
+                    >
+                      <SendIcon /> YES
+                    </button>
+                  )}
+                </div>
 
-          <div className="mt-4 space-y-3">
-            <div className="flex min-h-11 items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-gray-800">
-                {firstText}
-                {!typingComplete && firstText.length < firstQuestion.length && (
-                  <span className="ml-0.5 animate-pulse">|</span>
+                <div className="flex min-h-11 items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-gray-800">
+                    {secondText}
+                    {!typingComplete && firstText === firstQuestion &&
+                      secondText.length < secondQuestion.length && (
+                        <span className="ml-0.5 animate-pulse">|</span>
+                      )}
+                  </span>
+                  {secondText === secondQuestion && (
+                    <button
+                      type="button"
+                      onClick={chooseShopper}
+                      aria-label="Yes, I am a shopper"
+                      className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#168B50] px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#116D3E]"
+                    >
+                      <SendIcon /> YES
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-gray-100 p-3 text-sm leading-5 text-gray-800">
+                  {merchantStep === 'business' && (
+                    <>Great! What products or services does your business sell?</>
+                  )}
+                  {merchantStep === 'stage' && (
+                    <>Thanks! Do you already have an online store, or are you starting a new one?</>
+                  )}
+                  {merchantStep === 'complete' && (
+                    <>
+                      Excellent! You sell <strong>{businessType}</strong> and your store situation is:
+                      <strong> {businessStage}</strong>.
+                      <br /><br />
+                      OrizzonCart can help you reach more shoppers. Tap the <strong>Merchant</strong> button in the navigation to sign up or log in and complete your store setup.
+                    </>
+                  )}
+                </div>
+
+                {merchantStep !== 'complete' && (
+                  <form onSubmit={submitMerchantAnswer} className="flex gap-2">
+                    <input
+                      value={merchantInput}
+                      onChange={(event) => setMerchantInput(event.target.value)}
+                      maxLength={200}
+                      placeholder={merchantStep === 'business' ? 'What do you sell?' : 'Existing store or new store?'}
+                      aria-label="Your answer"
+                      className="min-w-0 flex-1 rounded-full border border-gray-200 px-3 py-2 text-sm outline-none focus:border-purple-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!merchantInput.trim()}
+                      className="flex items-center gap-1 rounded-full bg-[#168B50] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      <SendIcon /> Send
+                    </button>
+                  </form>
                 )}
-              </span>
-              {firstText === firstQuestion && (
+
+                {merchantStep === 'complete' && (
+                  <button
+                    type="button"
+                    onClick={closePrompt}
+                    className="w-full rounded-xl bg-purple-700 p-3 text-sm font-bold text-white hover:bg-purple-800"
+                  >
+                    Continue to Merchant navigation
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={chooseBusiness}
-                  aria-label="Yes, I am a business owner"
-                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#168B50] px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#116D3E] active:scale-95"
+                  onClick={startOver}
+                  className="text-xs font-semibold text-purple-700 underline"
                 >
-                  <SendIcon />
-                  YES
+                  Back to the two questions
                 </button>
-              )}
-            </div>
-
-            <div className="flex min-h-11 items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-gray-800">
-                {secondText}
-                {firstText === firstQuestion && !typingComplete && secondText.length < secondQuestion.length && (
-                  <span className="ml-0.5 animate-pulse">|</span>
-                )}
-              </span>
-              {secondText === secondQuestion && (
-                <button
-                  type="button"
-                  onClick={chooseShopper}
-                  aria-label="Yes, I am a shopper"
-                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#168B50] px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#116D3E] active:scale-95"
-                >
-                  <SendIcon />
-                  YES
-                </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         </section>
       )}
