@@ -9,7 +9,6 @@ import { ProductCardAddButton } from '@/components/marketplace/ProductCardAddBut
 import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottomNav';
 import { FlashSaleBanner } from '@/components/marketplace/FlashSaleBanner';
 import { MarketplaceAppExperience } from '@/components/marketplace/MarketplaceAppExperience';
-import { MarketplaceTour } from '@/components/marketplace/MarketplaceTour';
 import { parseAffinityCookie, rankActiveStores } from '@/lib/active-stores-feed';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import { getCurrencySymbol } from '@/lib/geo/country-currency';
@@ -237,7 +236,6 @@ export default async function MarketplacePage() {
   return (
     <>
       <MarketplaceAppExperience />
-      <MarketplaceTour />
 
       <div className="min-h-screen bg-gray-50 pb-24">
         <header className="sticky top-0 z-50 bg-gradient-to-r from-purple-700 to-blue-700 text-white shadow-md">
