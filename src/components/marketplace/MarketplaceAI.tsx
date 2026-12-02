@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 type MerchantStep = 'business' | 'stage' | 'complete';
+type AssistantView = 'questions' | 'merchant';
 
 function GeminiMark() {
   return (
@@ -38,6 +39,7 @@ export function MarketplaceAI() {
   const router = useRouter();
 
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<AssistantView>('questions');
   const [firstText, setFirstText] = useState('');
   const [secondText, setSecondText] = useState('');
   const [typingComplete, setTypingComplete] = useState(false);
@@ -49,6 +51,22 @@ export function MarketplaceAI() {
 
   const firstQuestion = 'Are you a business owner?';
   const secondQuestion = 'Are you a shopper?';
+
+  useEffect(() => {
+    const key = 'orizzoncart-marketplace-ai-auto-opened';
+    try {
+      if (window.sessionStorage.getItem(key) === '1') return;
+    } catch {}
+
+    const timeout = window.setTimeout(() => {
+      try {
+        window.sessionStorage.setItem(key, '1');
+      } catch {}
+      setOpen(true);
+    }, 4000);
+
+    return () => window.clearTimeout(timeout);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -80,6 +98,7 @@ export function MarketplaceAI() {
   }
 
   function chooseBusiness() {
+    setView('merchant');
     setMerchantStep('business');
     setBusinessType('');
     setBusinessStage('');
@@ -109,6 +128,7 @@ export function MarketplaceAI() {
   }
 
   function startOver() {
+    setView('questions');
     setMerchantStep('business');
     setBusinessType('');
     setBusinessStage('');
@@ -151,7 +171,7 @@ export function MarketplaceAI() {
           </header>
 
           <div className="mt-4">
-            {merchantStep === 'business' && !businessType ? (
+            {view === 'questions' ? (
               <div className="space-y-3">
                 <div className="flex min-h-11 items-center justify-between gap-2">
                   <span className="text-sm font-semibold text-gray-800">
