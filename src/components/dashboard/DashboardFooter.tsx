@@ -42,11 +42,37 @@ export function DashboardFooter() {
 
     window.addEventListener('beforeinstallprompt', onPrompt);
 
-    if ('Notification' in window && Notification.permission === 'granted') {
-      setAlertsOn(true);
+    let cancelled = false;
+
+    async function syncExistingSubscription() {
+      try {
+        if (
+          !('serviceWorker' in navigator) ||
+          !('PushManager' in window) ||
+          !('Notification' in window) ||
+          Notification.permission !== 'granted'
+        ) return;
+
+        const registration = await navigator.serviceWorker.getRegistration('/');
+        const subscription = await registration?.pushManager.getSubscription();
+        if (!subscription) return;
+
+        const response = await fetch('/api/notifications/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(subscription.toJSON()),
+        });
+
+        if (response.ok && !cancelled) setAlertsOn(true);
+      } catch (error) {
+        console.error('Merchant subscription sync failed:', error);
+      }
     }
 
+    void syncExistingSubscription();
+
     return () => {
+      cancelled = true;
       window.removeEventListener('beforeinstallprompt', onPrompt);
       window.removeEventListener('appinstalled', onInstalled);
       standaloneQuery.removeEventListener?.('change', syncStandalone);
@@ -117,7 +143,7 @@ export function DashboardFooter() {
         </button>
       )}
 
-      <button
+      {!alertsOn && <button
         onClick={enableAlerts}
         disabled={alertsOn}
         aria-label="Stay updated with order alerts"
@@ -127,8 +153,8 @@ export function DashboardFooter() {
             : 'bg-gray-900 text-white hover:bg-gray-800'
         }`}
       >
-        {alertsOn ? '🔔 Order alerts enabled' : 'Stay updated with order alerts 📢'}
-      </button>
+        Stay updated with order alerts 📢
+      </button>}
     </div>
   );
 }

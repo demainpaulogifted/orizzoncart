@@ -119,7 +119,7 @@ export default function AdminPushSubscription() {
 
   return (
     <div className="bg-white border rounded-xl p-3 space-y-2">
-      <button
+      {!enabled && <button
         type="button"
         onClick={enableAlerts}
         disabled={loading || enabled}
@@ -134,7 +134,12 @@ export default function AdminPushSubscription() {
           : enabled
             ? '🔔 Admin alerts enabled'
             : '🔔 Enable admin push alerts'}
-      </button>
+      </button>}
+      {enabled && (
+        <p className="text-xs font-semibold text-green-700">
+          🔔 Admin notifications are enabled on this device.
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-xs text-red-600 max-w-xs">
           {error}

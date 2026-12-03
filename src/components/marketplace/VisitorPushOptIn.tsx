@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 function urlBase64ToUint8Array(value: string) {
@@ -12,6 +12,34 @@ function urlBase64ToUint8Array(value: string) {
 
 export function VisitorPushOptIn() {
   const [loading, setLoading] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function syncExistingSubscription() {
+      try {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+
+        const registration = await navigator.serviceWorker.getRegistration('/');
+        const subscription = await registration?.pushManager.getSubscription();
+        if (!subscription) return;
+
+        const response = await fetch('/api/visitor-notifications/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(subscription),
+        });
+
+        if (response.ok && !cancelled) setEnabled(true);
+      } catch (error) {
+        console.error('Visitor subscription sync failed:', error);
+      }
+    }
+
+    void syncExistingSubscription();
+    return () => { cancelled = true; };
+  }, []);
 
   async function subscribe() {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -52,6 +80,7 @@ export function VisitorPushOptIn() {
 
       if (!response.ok) throw new Error('Could not save your subscription');
 
+      setEnabled(true);
       toast.success('You are subscribed to marketplace updates');
     } catch (error) {
       console.error('Visitor notification opt-in failed:', error);
@@ -60,6 +89,8 @@ export function VisitorPushOptIn() {
       setLoading(false);
     }
   }
+
+  if (enabled) return null;
 
   return (
     <button
