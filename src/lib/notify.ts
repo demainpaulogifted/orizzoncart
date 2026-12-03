@@ -454,6 +454,60 @@ export async function sendPlatformNewStoreAlert(merchant: {
     console.error('Platform admin push notification failed:', cause);
   }
 
+  // Public marketplace alerts go only to visitors who explicitly opted in.
+  try {
+    const [{ data: visitorSettings }, { data: visitorSecrets }, { data: visitors, error: visitorError }] =
+      await Promise.all([
+        admin.from('platform_settings').select('vapid_public').limit(1).maybeSingle(),
+        admin.from('private_notification_settings').select('vapid_private').eq('id', true).maybeSingle(),
+        admin.from('visitor_push_subscriptions').select('id, endpoint, p256dh, auth'),
+      ]);
+
+    if (visitorError) throw visitorError;
+
+    if (
+      visitorSettings?.vapid_public &&
+      visitorSecrets?.vapid_private &&
+      visitors?.length
+    ) {
+      webpush.setVapidDetails(
+        'mailto:support@orizzoncart.com.ng',
+        visitorSettings.vapid_public,
+        visitorSecrets.vapid_private
+      );
+
+      const visitorPayload = JSON.stringify({
+        title: 'New store on OrizzonCart!',
+        body: `${storeName} has joined the marketplace. Explore the store now.`,
+        url: '/marketplace',
+      });
+
+      await Promise.all(visitors.map(async (visitor) => {
+        try {
+          await webpush.sendNotification(
+            {
+              endpoint: visitor.endpoint,
+              keys: { p256dh: visitor.p256dh, auth: visitor.auth },
+            },
+            visitorPayload
+          );
+        } catch (cause) {
+          const statusCode = (cause as { statusCode?: number })?.statusCode;
+          if (statusCode === 404 || statusCode === 410) {
+            await admin
+              .from('visitor_push_subscriptions')
+              .delete()
+              .eq('id', visitor.id);
+          } else {
+            console.error('Visitor push delivery failed:', cause);
+          }
+        }
+      }));
+    }
+  } catch (cause) {
+    console.error('Visitor marketplace push notification failed:', cause);
+  }
+
   // Email delivery remains available even when push is unavailable.
   try {
     const { data: admins, error } = await admin
@@ -591,7 +645,7 @@ export async function sendOrderAlert(
   // 2. MERCHANT
   const { data: merchant } = await admin
     .from('merchants')
-    .select('store_name, store_slug')
+    .select('store_name, store_slug, user_id')
     .eq('id', merchantId)
     .single();
 
@@ -663,8 +717,44 @@ export async function sendOrderAlert(
     }
   }
 
+  // 6. MERCHANT NEW-ORDER EMAIL
+  try {
+    if (merchant.user_id) {
+      const merchantEmail = await getMerchantAccountEmail(merchant.user_id);
 
+      if (merchantEmail) {
+        const { error } = await getResend().emails.send({
+          from: FROM_EMAIL,
+          to: merchantEmail,
+          subject: `New order #${order.order_number} – ${merchant.store_name}`,
+          html: buildMerchantEmailHTML({
+            storeName: merchant.store_name,
+            orderNumber: order.order_number,
+            customerName: order.customer_name || 'Customer',
+            customerPhone: order.customer_phone || '',
+            customerEmail: order.customer_email || '',
+            itemsSummary: items.map(
+              (item: any) => `${item.name} × ${item.quantity}`
+            ).join(', '),
+            total: Number(order.total_amount),
+            shippingAddress,
+            deliveryZone,
+            shippingMethod,
+            shippingFee: shipping.fee,
+            orderSource,
+            orderId: order.id,
+            trackingNumber: order.tracking_number || '',
+          }),
+        });
+
+        if (error) throw error;
+      }
+    }
+  } catch (error) {
+    console.error('Merchant new-order email failed:', error);
+  }
 }
+
 /**
  * Sends reminders for incomplete dashboard setup steps.
  * Runs only when MERCHANT_SETUP_REMINDERS_ENABLED=true.
@@ -1123,8 +1213,41 @@ export async function sendMerchantSetupReminders() {
         }
       }
 
-      // Track only successfully delivered push reminders.
-      if (pushSent) {
+      // Send one email digest when the merchant has unfinished setup steps.
+      let emailSent = false;
+
+      try {
+        const merchantEmail = await getMerchantAccountEmail(merchant.user_id);
+
+        if (merchantEmail) {
+          const stepList = dueSteps
+            .map((step) => `<li>${escapeHTML(step.label)}</li>`)
+            .join('');
+
+          const { error: emailError } = await getResend().emails.send({
+            from: FROM_EMAIL,
+            to: merchantEmail,
+            subject: `Complete your ${merchant.store_name || 'OrizzonCart'} store setup`,
+            html: `
+              <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#222;line-height:1.6">
+                <h2>Complete your store setup</h2>
+                <p>You still have these steps to complete:</p>
+                <ul>${stepList}</ul>
+                <p><a href="${APP_URL}/dashboard">Continue setup</a></p>
+                <p>The OrizzonCart Team</p>
+              </div>
+            `,
+          });
+
+          if (emailError) throw emailError;
+          emailSent = true;
+        }
+      } catch (cause) {
+        console.error('Merchant setup reminder email failed:', cause);
+      }
+
+      // Record delivery if either email or push succeeded.
+      if (pushSent || emailSent) {
         const sentAt = new Date().toISOString();
 
         const { error: saveError } = await admin
