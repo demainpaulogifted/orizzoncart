@@ -17,11 +17,40 @@ export default function AdminPushSubscription() {
   useEffect(() => {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
 
-    navigator.serviceWorker.getRegistration().then(async (registration) => {
-      if (!registration) return;
-      const subscription = await registration.pushManager.getSubscription();
-      setEnabled(Boolean(subscription));
-    }).catch(() => {});
+    let cancelled = false;
+
+    async function syncSubscription() {
+      try {
+        const registration = await navigator.serviceWorker.getRegistration('/');
+        if (!registration) return;
+
+        const subscription = await registration.pushManager.getSubscription();
+        if (!subscription) return;
+
+        const response = await fetch('/api/admin/notifications/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(subscription.toJSON()),
+        });
+
+        if (!response.ok) {
+          throw new Error('Could not synchronize this device subscription.');
+        }
+
+        if (!cancelled) setEnabled(true);
+      } catch (cause) {
+        if (!cancelled) {
+          setEnabled(false);
+          setError(cause instanceof Error ? cause.message : 'Push subscription sync failed.');
+        }
+      }
+    }
+
+    syncSubscription();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   async function enableAlerts() {
