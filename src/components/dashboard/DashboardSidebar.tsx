@@ -26,11 +26,18 @@ export function DashboardSidebar({
 
   useEffect(() => {
     setIsIOS(/iphone|ipad|ipod/i.test(navigator.userAgent));
-    setIsStandalone(
-      window.matchMedia('(display-mode: standalone)').matches ||
-        // @ts-expect-error iOS Safari
-        window.navigator.standalone === true
-    );
+    const standaloneQuery = window.matchMedia('(display-mode: standalone)');
+    const syncStandalone = () => {
+      setIsStandalone(
+        standaloneQuery.matches ||
+          // @ts-expect-error iOS Safari
+          window.navigator.standalone === true
+      );
+    };
+    const onInstalled = () => setIsStandalone(true);
+    syncStandalone();
+    standaloneQuery.addEventListener?.('change', syncStandalone);
+    window.addEventListener('appinstalled', onInstalled);
 
     // Register service worker — needed for Chrome install prompt
     if ('serviceWorker' in navigator) {
@@ -42,7 +49,11 @@ export function DashboardSidebar({
       setDeferredPrompt(e);
     };
     window.addEventListener('beforeinstallprompt', onPrompt);
-    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+      standaloneQuery.removeEventListener?.('change', syncStandalone);
+    };
   }, []);
 
   async function installMerchantApp() {
@@ -160,6 +171,7 @@ export function DashboardSidebar({
         </button>
 
         {/* Top-right: Install App CTAs */}
+        {!isStandalone && (
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
           <button
             type="button"
@@ -182,6 +194,7 @@ export function DashboardSidebar({
             <span className="sm:hidden">Market</span>
           </button>
         </div>
+        )}
       </header>
 
       {/* Install instructions sheet */}

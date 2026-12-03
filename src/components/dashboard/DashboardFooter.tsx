@@ -19,8 +19,22 @@ function urlBase64ToUint8Array(base64String: string) {
 export function DashboardFooter() {
   const [deferred, setDeferred] = useState<any>(null);
   const [alertsOn, setAlertsOn] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(false);
 
   useEffect(() => {
+    const standaloneQuery = window.matchMedia('(display-mode: standalone)');
+    const syncStandalone = () => {
+      setIsStandalone(
+        standaloneQuery.matches ||
+          // @ts-expect-error iOS standalone mode
+          window.navigator.standalone === true
+      );
+    };
+    const onInstalled = () => setIsStandalone(true);
+    syncStandalone();
+    standaloneQuery.addEventListener?.('change', syncStandalone);
+    window.addEventListener('appinstalled', onInstalled);
+
     const onPrompt = (e: any) => {
       e.preventDefault();
       setDeferred(e);
@@ -32,7 +46,11 @@ export function DashboardFooter() {
       setAlertsOn(true);
     }
 
-    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+      standaloneQuery.removeEventListener?.('change', syncStandalone);
+    };
   }, []);
 
   const install = async () => {
@@ -90,12 +108,14 @@ export function DashboardFooter() {
 
   return (
     <div className="fixed bottom-5 right-4 z-[60] flex flex-col items-end gap-2">
-      <button
-        onClick={install}
-        className="rounded-full border border-gray-200 bg-white/95 px-4 py-2 text-xs font-semibold text-gray-700 shadow-lg backdrop-blur hover:bg-gray-50"
-      >
-        📲 Install App
-      </button>
+      {!isStandalone && (
+        <button
+          onClick={install}
+          className="rounded-full border border-gray-200 bg-white/95 px-4 py-2 text-xs font-semibold text-gray-700 shadow-lg backdrop-blur hover:bg-gray-50"
+        >
+          📲 Install App
+        </button>
+      )}
 
       <button
         onClick={enableAlerts}
