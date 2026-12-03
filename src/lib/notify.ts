@@ -375,6 +375,150 @@ OrizzonCart • A customer placed an order on your store.
 // MAIN NOTIFICATION
 // ==========================================
 
+
+export async function sendPlatformNewStoreAlert(merchant: {
+  id: string;
+  store_name: string;
+  business_name?: string | null;
+  store_slug?: string | null;
+  country_code?: string | null;
+  currency_code?: string | null;
+}) {
+  const admin = createAdminClient();
+  const storeName = merchant.store_name || merchant.business_name || 'New store';
+  const title = '🏪 New store registered';
+  const body = `${storeName} has joined OrizzonCart${merchant.country_code ? ` • ${merchant.country_code}` : ''}`;
+  const dashboardUrl = `${APP_URL}/admin/notifications`;
+
+  // Push delivery is independent of email delivery.
+  try {
+    const [{ data: settings }, { data: secrets }, { data: subscriptions, error }] =
+      await Promise.all([
+        admin
+          .from('platform_settings')
+          .select('vapid_public')
+          .limit(1)
+          .maybeSingle(),
+        admin
+          .from('private_notification_settings')
+          .select('vapid_private')
+          .eq('id', true)
+          .maybeSingle(),
+        admin
+          .from('platform_admin_push_subscriptions')
+          .select('id, endpoint, p256dh, auth'),
+      ]);
+
+    if (error) throw error;
+
+    if (settings?.vapid_public && secrets?.vapid_private && subscriptions?.length) {
+      webpush.setVapidDetails(
+        'mailto:support@orizzoncart.com.ng',
+        settings.vapid_public,
+        secrets.vapid_private
+      );
+
+      const payload = JSON.stringify({
+        title,
+        body,
+        url: '/admin/notifications',
+      });
+
+      await Promise.all(subscriptions.map(async (subscription) => {
+        try {
+          await webpush.sendNotification(
+            {
+              endpoint: subscription.endpoint,
+              keys: {
+                p256dh: subscription.p256dh,
+                auth: subscription.auth,
+              },
+            },
+            payload
+          );
+        } catch (cause) {
+          const statusCode = (cause as { statusCode?: number })?.statusCode;
+
+          if (statusCode === 404 || statusCode === 410) {
+            await admin
+              .from('platform_admin_push_subscriptions')
+              .delete()
+              .eq('id', subscription.id);
+          } else {
+            console.error('Admin push delivery failed:', cause);
+          }
+        }
+      }));
+    }
+  } catch (cause) {
+    console.error('Platform admin push notification failed:', cause);
+  }
+
+  // Email delivery remains available even when push is unavailable.
+  try {
+    const { data: admins, error } = await admin
+      .from('profiles')
+      .select('email, full_name')
+      .eq('role', 'platform_admin');
+
+    if (error) throw error;
+
+    const recipients = [...new Set(
+      (admins || [])
+        .map((profile) => profile.email)
+        .filter((email): email is string => typeof email === 'string' && email.includes('@'))
+    )];
+
+    if (!recipients.length) return;
+
+    if (!process.env.RESEND_API_KEY) {
+      console.warn('Admin email alert skipped: RESEND_API_KEY is missing.');
+      return;
+    }
+
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#1f2937">
+        <h2>New store registered on OrizzonCart</h2>
+        <p>A new merchant store has joined the platform.</p>
+        <div style="padding:16px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:12px">
+          <p><strong>Store:</strong> ${escapeHTML(storeName)}</p>
+          <p><strong>Business:</strong> ${escapeHTML(merchant.business_name || 'Not provided')}</p>
+          <p><strong>Country:</strong> ${escapeHTML(merchant.country_code || 'Not provided')}</p>
+          <p><strong>Currency:</strong> ${escapeHTML(merchant.currency_code || 'Not provided')}</p>
+          <p><strong>Store slug:</strong> ${escapeHTML(merchant.store_slug || 'Not provided')}</p>
+        </div>
+        <p style="margin-top:24px">
+          <a href="${escapeHTML(dashboardUrl)}"
+             style="background:#7c3aed;color:white;padding:12px 18px;border-radius:8px;text-decoration:none">
+            Open notification center
+          </a>
+        </p>
+        <p style="color:#9ca3af;font-size:12px">OrizzonCart platform notifications</p>
+      </div>
+    `;
+
+    const resend = getResend();
+    const results = await Promise.allSettled(
+      recipients.map((to) =>
+        resend.emails.send({
+          from: FROM_EMAIL,
+          to,
+          subject: `New store registered: ${storeName}`,
+          html,
+        })
+      )
+    );
+
+    results.forEach((result) => {
+      if (result.status === 'rejected') {
+        console.error('Admin email delivery failed:', result.reason);
+      }
+    });
+  } catch (cause) {
+    console.error('Platform admin email notification failed:', cause);
+  }
+}
+
 export async function sendOrderAlert(
   merchantId: string,
   order: any,
@@ -384,11 +528,18 @@ export async function sendOrderAlert(
 
   // 1. PUSH NOTIFICATION
   try {
-    const { data: settings } = await admin
-      .from('platform_settings')
-      .select('vapid_public, vapid_private')
-      .limit(1)
-      .maybeSingle();
+    const [{ data: settings }, { data: secrets }] = await Promise.all([
+      admin
+        .from('platform_settings')
+        .select('vapid_public')
+        .limit(1)
+        .maybeSingle(),
+      admin
+        .from('private_notification_settings')
+        .select('vapid_private')
+        .eq('id', true)
+        .maybeSingle(),
+    ]);
 
     const { data: subs } = await admin
       .from('push_subscriptions')
@@ -397,13 +548,13 @@ export async function sendOrderAlert(
 
     if (
       settings?.vapid_public &&
-      settings?.vapid_private &&
+      secrets?.vapid_private &&
       subs?.length
     ) {
       webpush.setVapidDetails(
         'mailto:support@orizzoncart.com.ng',
         settings.vapid_public,
-        settings.vapid_private
+        secrets.vapid_private
       );
 
       const payload = JSON.stringify({

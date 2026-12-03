@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { MerchantService } from '@/lib/services/merchant.service';
+import { sendPlatformNewStoreAlert } from '@/lib/notify';
 import { cookies } from 'next/headers';
 import { attributeStoreRegistration, INVITE_COOKIE } from '@/lib/invite';
 
@@ -46,6 +47,13 @@ export async function POST(request: NextRequest) {
       country_code: body.country_code,
       currency_code: body.currency_code,
     });
+
+    try {
+      await sendPlatformNewStoreAlert(merchant);
+    } catch (notificationError) {
+      // A notification delivery failure must never cancel a successful signup.
+      console.error('New-store admin alert failed:', notificationError);
+    }
 
     try {
       const jar = await cookies();

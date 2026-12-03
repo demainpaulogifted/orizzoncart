@@ -18,6 +18,7 @@ export function AdminSidebar({ role }: { role?: string }) {
     { href: '/admin/themes', icon: '🎨', label: 'Themes' },
     { href: '/admin/keys', icon: '🔑', label: 'Keys' },
     { href: '/admin/team', icon: '👥', label: 'Team' },
+    { href: '/admin/notifications', icon: '🔔', label: 'Notifications' },
     { href: '/admin/inbox', icon: '💬', label: 'Inbox' },
     { href: '/dashboard', icon: '📊', label: 'Dashboard' },
   ];
