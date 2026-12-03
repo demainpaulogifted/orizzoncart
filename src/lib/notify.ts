@@ -725,8 +725,18 @@ export async function sendMerchantSetupReminders() {
 
   if (merchantsError) throw merchantsError;
 
-  let remindersSent = 0;
+  type ReminderContext = {
+    merchant: any;
+    dueSteps: { key: string; label: string; href: string }[];
+    accountEmail: string | null;
+    emailKey: string | null;
+    storeName: string;
+    storeUrl: string;
+  };
 
+  const contexts: ReminderContext[] = [];
+
+  // First, calculate outstanding steps for every eligible store.
   for (const merchant of merchants || []) {
     try {
       const createdAt = new Date(merchant.created_at || now).getTime();
@@ -771,7 +781,6 @@ export async function sendMerchantSetupReminders() {
           merchant.business_locations.length > 0)
       );
 
-      // Keep the payout completion rule aligned with the dashboard checklist.
       const hasPayout = Boolean(
         merchant.payout_method ||
         merchant.bank_name ||
@@ -848,122 +857,181 @@ export async function sendMerchantSetupReminders() {
 
       if (!dueSteps.length) continue;
 
-      const accountEmail = profile?.email;
-      const storeName = merchant.store_name || 'Your OrizzonCart store';
-      const storeUrl = merchant.store_slug
-        ? `${APP_URL}/store/${merchant.store_slug}`
-        : APP_URL;
+      const rawEmail = profile?.email;
+      const accountEmail =
+        typeof rawEmail === 'string' && rawEmail.includes('@')
+          ? rawEmail.trim()
+          : null;
 
-      let emailSent = false;
+      contexts.push({
+        merchant,
+        dueSteps,
+        accountEmail,
+        emailKey: accountEmail ? accountEmail.toLowerCase() : null,
+        storeName: merchant.store_name || 'Your OrizzonCart store',
+        storeUrl: merchant.store_slug
+          ? `${APP_URL}/store/${merchant.store_slug}`
+          : APP_URL,
+      });
+    } catch (cause) {
+      console.error(
+        `Setup reminder preparation failed for merchant ${merchant.id}:`,
+        cause
+      );
+    }
+  }
 
-      if (accountEmail && accountEmail.includes('@') && process.env.RESEND_API_KEY) {
-        const rows = dueSteps
-          .map(
-            (step) =>
-              `<li style="margin:10px 0"><a href="${APP_URL}${step.href}" style="color:#7c3aed;font-weight:600">${escapeHTML(step.label)}</a></li>`
-          )
-          .join('');
+  // Group all stores belonging to the same account email into one digest.
+  const emailGroups = new Map<string, ReminderContext[]>();
 
-        const html = `
-          <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#1f2937;line-height:1.6">
-            <h2>Let's finish setting up ${escapeHTML(storeName)}</h2>
-            <p>Your store is on OrizzonCart. Complete these remaining setup steps to get the most out of your dashboard:</p>
-            <ul style="padding-left:22px">${rows}</ul>
-            <p style="margin-top:24px">
-              <a href="${APP_URL}/dashboard" style="background:#7c3aed;color:white;padding:12px 18px;border-radius:8px;text-decoration:none">
-                Continue setup
-              </a>
-            </p>
-            <p><a href="${escapeHTML(storeUrl)}">View your store</a></p>
-            <p style="color:#9ca3af;font-size:12px">OrizzonCart merchant notifications</p>
-          </div>
-        `;
+  for (const context of contexts) {
+    if (!context.emailKey) continue;
+    const group = emailGroups.get(context.emailKey) || [];
+    group.push(context);
+    emailGroups.set(context.emailKey, group);
+  }
+
+  const successfulEmailGroups = new Set<string>();
+
+  if (process.env.RESEND_API_KEY) {
+    for (const [emailKey, group] of emailGroups) {
+      try {
+        const storeSections = group.map((context) => {
+          const rows = context.dueSteps
+            .map(
+              (step) =>
+                `<li style="margin:10px 0"><a href="${APP_URL}${step.href}" style="color:#7c3aed;font-weight:600">${escapeHTML(step.label)}</a></li>`
+            )
+            .join('');
+
+          return `
+            <section style="margin:22px 0;padding:18px;background:#f9fafb;border-radius:10px">
+              <h2 style="font-size:18px">${escapeHTML(context.storeName)}</h2>
+              <p>Complete these remaining setup steps:</p>
+              <ul style="padding-left:22px">${rows}</ul>
+              <p><a href="${escapeHTML(context.storeUrl)}">View this store</a></p>
+            </section>
+          `;
+        }).join('');
+
+        const totalSteps = group.reduce(
+          (total, context) => total + context.dueSteps.length,
+          0
+        );
+
+        const subject =
+          group.length === 1
+            ? `Complete your ${group[0].storeName} setup`
+            : `Your OrizzonCart stores have setup steps to complete`;
 
         const result = await getResend().emails.send({
           from: FROM_EMAIL,
-          to: accountEmail,
-          subject: `Complete your ${storeName} setup`,
-          html,
+          to: group[0].accountEmail!,
+          subject,
+          html: `
+            <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#1f2937;line-height:1.6">
+              <h1 style="font-size:22px">Let's get your stores ready</h1>
+              <p>You have ${totalSteps} outstanding setup step${totalSteps === 1 ? '' : 's'} across ${group.length} store${group.length === 1 ? '' : 's'} on OrizzonCart.</p>
+              ${storeSections}
+              <p style="margin-top:24px">
+                <a href="${APP_URL}/dashboard" style="background:#7c3aed;color:white;padding:12px 18px;border-radius:8px;text-decoration:none">
+                  Open your dashboard
+                </a>
+              </p>
+              <p style="color:#9ca3af;font-size:12px">OrizzonCart merchant notifications</p>
+            </div>
+          `,
         });
 
         if (result.error) throw result.error;
-        emailSent = true;
+        successfulEmailGroups.add(emailKey);
+      } catch (cause) {
+        console.error(`Merchant setup digest email failed for ${emailKey}:`, cause);
       }
+    }
+  }
 
-      // Push is optional and only reaches devices that previously opted in.
-      let pushSent = false;
+  // Push remains per store and is sent only to opted-in subscriptions.
+  let remindersSent = 0;
 
-      try {
-        const [
-          { data: settings },
-          { data: secrets },
-          { data: subscriptions },
-        ] = await Promise.all([
-          admin
-            .from('platform_settings')
-            .select('vapid_public')
-            .limit(1)
-            .maybeSingle(),
-          admin
-            .from('private_notification_settings')
-            .select('vapid_private')
-            .eq('id', true)
-            .maybeSingle(),
-          admin
-            .from('push_subscriptions')
-            .select('id, endpoint, p256dh, auth')
-            .eq('merchant_id', merchant.id),
-        ]);
+  for (const context of contexts) {
+    const { merchant, dueSteps, emailKey, storeName } = context;
+    let pushSent = false;
 
-        if (
-          settings?.vapid_public &&
-          secrets?.vapid_private &&
-          subscriptions?.length
-        ) {
-          webpush.setVapidDetails(
-            'mailto:support@orizzoncart.com.ng',
-            settings.vapid_public,
-            secrets.vapid_private
-          );
+    try {
+      const [
+        { data: settings },
+        { data: secrets },
+        { data: subscriptions },
+      ] = await Promise.all([
+        admin
+          .from('platform_settings')
+          .select('vapid_public')
+          .limit(1)
+          .maybeSingle(),
+        admin
+          .from('private_notification_settings')
+          .select('vapid_private')
+          .eq('id', true)
+          .maybeSingle(),
+        admin
+          .from('push_subscriptions')
+          .select('id, endpoint, p256dh, auth')
+          .eq('merchant_id', merchant.id),
+      ]);
 
-          const payload = JSON.stringify({
-            title: `Finish setting up ${storeName}`,
-            body: `${dueSteps.length} dashboard setup step${dueSteps.length === 1 ? '' : 's'} still need your attention.`,
-            url: '/dashboard',
-          });
+      if (
+        settings?.vapid_public &&
+        secrets?.vapid_private &&
+        subscriptions?.length
+      ) {
+        webpush.setVapidDetails(
+          'mailto:support@orizzoncart.com.ng',
+          settings.vapid_public,
+          secrets.vapid_private
+        );
 
-          for (const subscription of subscriptions) {
-            try {
-              await webpush.sendNotification(
-                {
-                  endpoint: subscription.endpoint,
-                  keys: {
-                    p256dh: subscription.p256dh,
-                    auth: subscription.auth,
-                  },
+        const payload = JSON.stringify({
+          title: `Finish setting up ${storeName}`,
+          body: `${dueSteps.length} dashboard setup step${dueSteps.length === 1 ? '' : 's'} still need your attention.`,
+          url: '/dashboard',
+        });
+
+        for (const subscription of subscriptions) {
+          try {
+            await webpush.sendNotification(
+              {
+                endpoint: subscription.endpoint,
+                keys: {
+                  p256dh: subscription.p256dh,
+                  auth: subscription.auth,
                 },
-                payload
-              );
-              pushSent = true;
-            } catch (cause) {
-              const statusCode = (cause as { statusCode?: number })?.statusCode;
-              if (statusCode === 404 || statusCode === 410) {
-                await admin
-                  .from('push_subscriptions')
-                  .delete()
-                  .eq('id', subscription.id);
-              } else {
-                console.error('Merchant setup push failed:', cause);
-              }
+              },
+              payload
+            );
+            pushSent = true;
+          } catch (cause) {
+            const statusCode = (cause as { statusCode?: number })?.statusCode;
+            if (statusCode === 404 || statusCode === 410) {
+              await admin
+                .from('push_subscriptions')
+                .delete()
+                .eq('id', subscription.id);
+            } else {
+              console.error('Merchant setup push failed:', cause);
             }
           }
         }
-      } catch (cause) {
-        console.error('Merchant setup push delivery failed:', cause);
       }
+    } catch (cause) {
+      console.error('Merchant setup push delivery failed:', cause);
+    }
 
-      // Only record a reminder when at least one channel delivered successfully.
-      if (emailSent || pushSent) {
+    const emailSent = Boolean(emailKey && successfulEmailGroups.has(emailKey));
+
+    // Record only when the account digest or this store's push was delivered.
+    if (emailSent || pushSent) {
+      try {
         const sentAt = new Date().toISOString();
         const { error: saveError } = await admin
           .from('merchant_setup_reminder_deliveries')
@@ -978,15 +1046,15 @@ export async function sendMerchantSetupReminders() {
 
         if (saveError) throw saveError;
         remindersSent += dueSteps.length;
-      } else if (!accountEmail) {
-        console.warn(
-          `Setup reminder skipped for merchant ${merchant.id}: account email unavailable and no push delivery succeeded.`
+      } catch (cause) {
+        console.error(
+          `Setup reminder delivery tracking failed for merchant ${merchant.id}:`,
+          cause
         );
       }
-    } catch (cause) {
-      console.error(
-        `Merchant setup reminder failed for merchant ${merchant.id}:`,
-        cause
+    } else if (!context.accountEmail) {
+      console.warn(
+        `Setup reminder skipped for merchant ${merchant.id}: account email unavailable and no push delivery succeeded.`
       );
     }
   }
@@ -995,5 +1063,6 @@ export async function sendMerchantSetupReminders() {
     enabled: true,
     merchantsChecked: merchants?.length || 0,
     remindersSent,
+    accountDigests: successfulEmailGroups.size,
   };
 }
