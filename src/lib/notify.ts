@@ -701,3 +701,299 @@ export async function sendOrderAlert(
     }
   }
 }
+/**
+ * Sends reminders for incomplete dashboard setup steps.
+ * Runs only when MERCHANT_SETUP_REMINDERS_ENABLED=true.
+ * Account email is read from profiles.email; push is sent only to opted-in devices.
+ */
+export async function sendMerchantSetupReminders() {
+  if (process.env.MERCHANT_SETUP_REMINDERS_ENABLED !== 'true') {
+    return { enabled: false, merchantsChecked: 0, remindersSent: 0 };
+  }
+
+  const admin = createAdminClient();
+  const now = Date.now();
+  const initialDelayMs = 24 * 60 * 60 * 1000;
+  const repeatDelayMs = 7 * 24 * 60 * 60 * 1000;
+
+  const { data: merchants, error: merchantsError } = await admin
+    .from('merchants')
+    .select(
+      'id, user_id, store_name, store_slug, created_at, is_active, payment_receiving_status, shipping_mode, payout_method, bank_name, paystack_secret_key, flutterwave_secret_key, business_state, business_address, business_locations, is_verified, is_on_marketplace'
+    )
+    .eq('is_active', true);
+
+  if (merchantsError) throw merchantsError;
+
+  let remindersSent = 0;
+
+  for (const merchant of merchants || []) {
+    try {
+      const createdAt = new Date(merchant.created_at || now).getTime();
+      if (!Number.isFinite(createdAt) || now - createdAt < initialDelayMs) {
+        continue;
+      }
+
+      const [
+        { count: productCount, error: productsError },
+        { count: pageCount, error: pagesError },
+        { data: profile, error: profileError },
+        { data: previousDeliveries, error: deliveriesError },
+      ] = await Promise.all([
+        admin
+          .from('products')
+          .select('id', { count: 'exact', head: true })
+          .eq('merchant_id', merchant.id),
+        admin
+          .from('store_pages')
+          .select('id', { count: 'exact', head: true })
+          .eq('merchant_id', merchant.id),
+        admin
+          .from('profiles')
+          .select('email')
+          .eq('id', merchant.user_id)
+          .maybeSingle(),
+        admin
+          .from('merchant_setup_reminder_deliveries')
+          .select('step_key, last_sent_at')
+          .eq('merchant_id', merchant.id),
+      ]);
+
+      if (productsError) throw productsError;
+      if (pagesError) throw pagesError;
+      if (profileError) throw profileError;
+      if (deliveriesError) throw deliveriesError;
+
+      const hasLocation = Boolean(
+        (merchant.business_state && merchant.business_state.trim()) ||
+        (merchant.business_address && merchant.business_address.trim()) ||
+        (Array.isArray(merchant.business_locations) &&
+          merchant.business_locations.length > 0)
+      );
+
+      // Keep the payout completion rule aligned with the dashboard checklist.
+      const hasPayout = Boolean(
+        merchant.payout_method ||
+        merchant.bank_name ||
+        merchant.paystack_secret_key ||
+        merchant.flutterwave_secret_key
+      );
+
+      const isVerified = Boolean(merchant.is_verified && hasLocation);
+      const isOnMarketplace = Boolean(merchant.is_on_marketplace);
+
+      const steps = [
+        {
+          key: 'products',
+          label: 'Add your first product',
+          href: '/dashboard/products/add',
+          done: (productCount || 0) > 0,
+        },
+        {
+          key: 'payments',
+          label: 'Activate payments',
+          href: '/dashboard/settings/payment',
+          done: merchant.payment_receiving_status === 'ACTIVE',
+        },
+        {
+          key: 'delivery',
+          label: 'Set up delivery zones',
+          href: '/dashboard/settings/shipping',
+          done: Boolean(merchant.shipping_mode),
+        },
+        {
+          key: 'payout',
+          label: 'Connect payout method',
+          href: '/dashboard/settings/payment',
+          done: hasPayout,
+        },
+        {
+          key: 'pages',
+          label: 'Add a trust page',
+          href: '/dashboard/pages',
+          done: (pageCount || 0) > 0,
+        },
+        {
+          key: 'location',
+          label: 'Add business location',
+          href: '/dashboard/settings/verification',
+          done: hasLocation,
+        },
+        {
+          key: 'verify',
+          label: 'Verify your business',
+          href: '/dashboard/settings/verification',
+          done: isVerified,
+        },
+        {
+          key: 'marketplace',
+          label: 'Go live on Marketplace',
+          href: '/dashboard/settings/marketplace',
+          done: isOnMarketplace && isVerified,
+        },
+      ];
+
+      const deliveryMap = new Map(
+        (previousDeliveries || []).map((item: any) => [
+          item.step_key,
+          new Date(item.last_sent_at).getTime(),
+        ])
+      );
+
+      const dueSteps = steps.filter((step) => {
+        if (step.done) return false;
+        const lastSentAt = deliveryMap.get(step.key) as number | undefined;
+        return !lastSentAt || now - lastSentAt >= repeatDelayMs;
+      });
+
+      if (!dueSteps.length) continue;
+
+      const accountEmail = profile?.email;
+      const storeName = merchant.store_name || 'Your OrizzonCart store';
+      const storeUrl = merchant.store_slug
+        ? `${APP_URL}/store/${merchant.store_slug}`
+        : APP_URL;
+
+      let emailSent = false;
+
+      if (accountEmail && accountEmail.includes('@') && process.env.RESEND_API_KEY) {
+        const rows = dueSteps
+          .map(
+            (step) =>
+              `<li style="margin:10px 0"><a href="${APP_URL}${step.href}" style="color:#7c3aed;font-weight:600">${escapeHTML(step.label)}</a></li>`
+          )
+          .join('');
+
+        const html = `
+          <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#1f2937;line-height:1.6">
+            <h2>Let's finish setting up ${escapeHTML(storeName)}</h2>
+            <p>Your store is on OrizzonCart. Complete these remaining setup steps to get the most out of your dashboard:</p>
+            <ul style="padding-left:22px">${rows}</ul>
+            <p style="margin-top:24px">
+              <a href="${APP_URL}/dashboard" style="background:#7c3aed;color:white;padding:12px 18px;border-radius:8px;text-decoration:none">
+                Continue setup
+              </a>
+            </p>
+            <p><a href="${escapeHTML(storeUrl)}">View your store</a></p>
+            <p style="color:#9ca3af;font-size:12px">OrizzonCart merchant notifications</p>
+          </div>
+        `;
+
+        const result = await getResend().emails.send({
+          from: FROM_EMAIL,
+          to: accountEmail,
+          subject: `Complete your ${storeName} setup`,
+          html,
+        });
+
+        if (result.error) throw result.error;
+        emailSent = true;
+      }
+
+      // Push is optional and only reaches devices that previously opted in.
+      let pushSent = false;
+
+      try {
+        const [
+          { data: settings },
+          { data: secrets },
+          { data: subscriptions },
+        ] = await Promise.all([
+          admin
+            .from('platform_settings')
+            .select('vapid_public')
+            .limit(1)
+            .maybeSingle(),
+          admin
+            .from('private_notification_settings')
+            .select('vapid_private')
+            .eq('id', true)
+            .maybeSingle(),
+          admin
+            .from('push_subscriptions')
+            .select('id, endpoint, p256dh, auth')
+            .eq('merchant_id', merchant.id),
+        ]);
+
+        if (
+          settings?.vapid_public &&
+          secrets?.vapid_private &&
+          subscriptions?.length
+        ) {
+          webpush.setVapidDetails(
+            'mailto:support@orizzoncart.com.ng',
+            settings.vapid_public,
+            secrets.vapid_private
+          );
+
+          const payload = JSON.stringify({
+            title: `Finish setting up ${storeName}`,
+            body: `${dueSteps.length} dashboard setup step${dueSteps.length === 1 ? '' : 's'} still need your attention.`,
+            url: '/dashboard',
+          });
+
+          for (const subscription of subscriptions) {
+            try {
+              await webpush.sendNotification(
+                {
+                  endpoint: subscription.endpoint,
+                  keys: {
+                    p256dh: subscription.p256dh,
+                    auth: subscription.auth,
+                  },
+                },
+                payload
+              );
+              pushSent = true;
+            } catch (cause) {
+              const statusCode = (cause as { statusCode?: number })?.statusCode;
+              if (statusCode === 404 || statusCode === 410) {
+                await admin
+                  .from('push_subscriptions')
+                  .delete()
+                  .eq('id', subscription.id);
+              } else {
+                console.error('Merchant setup push failed:', cause);
+              }
+            }
+          }
+        }
+      } catch (cause) {
+        console.error('Merchant setup push delivery failed:', cause);
+      }
+
+      // Only record a reminder when at least one channel delivered successfully.
+      if (emailSent || pushSent) {
+        const sentAt = new Date().toISOString();
+        const { error: saveError } = await admin
+          .from('merchant_setup_reminder_deliveries')
+          .upsert(
+            dueSteps.map((step) => ({
+              merchant_id: merchant.id,
+              step_key: step.key,
+              last_sent_at: sentAt,
+            })),
+            { onConflict: 'merchant_id,step_key' }
+          );
+
+        if (saveError) throw saveError;
+        remindersSent += dueSteps.length;
+      } else if (!accountEmail) {
+        console.warn(
+          `Setup reminder skipped for merchant ${merchant.id}: account email unavailable and no push delivery succeeded.`
+        );
+      }
+    } catch (cause) {
+      console.error(
+        `Merchant setup reminder failed for merchant ${merchant.id}:`,
+        cause
+      );
+    }
+  }
+
+  return {
+    enabled: true,
+    merchantsChecked: merchants?.length || 0,
+    remindersSent,
+  };
+}
