@@ -1,3 +1,4 @@
+import { sendMerchantActivationSetupEmail } from '@/lib/notify';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
@@ -66,6 +67,12 @@ async function completeMerchantActivation(admin: any, merchantId: string) {
     .eq('id', merchantId);
 
   if (error) throw error;
+  try {
+    await sendMerchantActivationSetupEmail(merchantId);
+  } catch (notificationError) {
+    console.error('Merchant activation email failed:', notificationError);
+  }
+
 }
 
 export async function GET(request: NextRequest) {

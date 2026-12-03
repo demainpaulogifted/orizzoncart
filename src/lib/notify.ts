@@ -459,7 +459,8 @@ export async function sendPlatformNewStoreAlert(merchant: {
     const { data: admins, error } = await admin
       .from('profiles')
       .select('email, full_name')
-      .eq('role', 'platform_admin');
+      .eq('role', 'platform_admin')
+      .eq('email', 'paulotubo30@gmail.com');
 
     if (error) throw error;
 
@@ -590,21 +591,11 @@ export async function sendOrderAlert(
   // 2. MERCHANT
   const { data: merchant } = await admin
     .from('merchants')
-    .select('store_name, store_slug, user_id, contact_email')
+    .select('store_name, store_slug')
     .eq('id', merchantId)
     .single();
 
   if (!merchant) return;
-
-  let merchantEmail = merchant.contact_email;
-
-  if (!merchantEmail && merchant.user_id) {
-    const { data: userData } =
-      await admin.auth.admin.getUserById(merchant.user_id);
-
-    merchantEmail =
-      userData?.user?.email || null;
-  }
 
   // 3. ITEMS
   const { data: orderItems } = await admin
@@ -672,82 +663,298 @@ export async function sendOrderAlert(
     }
   }
 
-  // 6. MERCHANT EMAIL
-  if (merchantEmail) {
-    try {
-      await getResend().emails.send({
-        from: FROM_EMAIL,
-        to: merchantEmail,
-        subject: `New Order #${order.order_number} – ${formatNaira(order.total_amount)}`,
-        html: buildMerchantEmailHTML({
-          storeName: merchant.store_name,
-          orderNumber: order.order_number,
-          customerName: order.customer_name || 'Customer',
-          customerPhone: order.customer_phone || '',
-          customerEmail: order.customer_email || '',
-          itemsSummary,
-          total: Number(order.total_amount),
-          shippingAddress,
-          deliveryZone,
-          shippingMethod,
-          shippingFee: shipping.fee,
-          orderSource,
-          orderId: order.id,
-          trackingNumber: order.tracking_number || '',
-        }),
-      });
-    } catch (error) {
-      console.error('Merchant email failed', error);
-    }
-  }
+
 }
 /**
  * Sends reminders for incomplete dashboard setup steps.
  * Runs only when MERCHANT_SETUP_REMINDERS_ENABLED=true.
  * Account email is read from profiles.email; push is sent only to opted-in devices.
  */
+
+type LifecycleEmailType =
+  | 'new_merchant_welcome'
+  | 'merchant_activation_setup'
+  | 'existing_merchant_marketplace_campaign';
+
+async function sendLifecycleEmailOnce(
+  notificationType: LifecycleEmailType,
+  recipientEmail: string,
+  merchantId: string | null,
+  subject: string,
+  html: string
+) {
+  const admin = createAdminClient();
+  const email = recipientEmail.trim().toLowerCase();
+
+  // Reserve the unique delivery record before sending to prevent
+  // concurrent cron/payment requests from sending duplicate emails.
+  const { data: reservation, error: reserveError } = await admin
+    .from('merchant_lifecycle_email_deliveries')
+    .insert({
+      notification_type: notificationType,
+      recipient_email: email,
+      merchant_id: merchantId,
+    })
+    .select('id')
+    .single();
+
+  if (reserveError) {
+    if (reserveError.code === '23505') return false;
+    throw reserveError;
+  }
+
+  try {
+    const { error: sendError } = await getResend().emails.send({
+      from: FROM_EMAIL,
+      to: email,
+      subject,
+      html,
+    });
+
+    if (sendError) throw sendError;
+
+    const { error: updateError } = await admin
+      .from('merchant_lifecycle_email_deliveries')
+      .update({ sent_at: new Date().toISOString() })
+      .eq('id', reservation.id);
+
+    if (updateError) throw updateError;
+    return true;
+  } catch (error) {
+    await admin
+      .from('merchant_lifecycle_email_deliveries')
+      .delete()
+      .eq('id', reservation.id);
+
+    throw error;
+  }
+}
+
+async function getMerchantAccountEmail(userId: string) {
+  const admin = createAdminClient();
+
+  const { data, error } = await admin
+    .from('profiles')
+    .select('email')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) throw error;
+
+  const email = data?.email;
+  return typeof email === 'string' && email.includes('@')
+    ? email.trim().toLowerCase()
+    : null;
+}
+
+function lifecycleEmailHTML(
+  heading: string,
+  introduction: string,
+  actionLabel: string,
+  actionUrl: string,
+  storeName: string
+) {
+  return `
+  <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#222;line-height:1.6">
+    <div style="text-align:center;padding:24px">
+      <img src="${LOGO_URL}" alt="OrizzonCart" style="max-width:150px;height:auto" />
+    </div>
+    <h2>${escapeHTML(heading)}</h2>
+    <p>Hello ${escapeHTML(storeName)},</p>
+    <p>${introduction}</p>
+    <p style="margin:30px 0">
+      <a href="${escapeHTML(actionUrl)}"
+         style="background:#111;color:#fff;padding:14px 24px;text-decoration:none;border-radius:6px;display:inline-block">
+        ${escapeHTML(actionLabel)}
+      </a>
+    </p>
+    <p>OrizzonCart gives your business a free online store, WhatsApp selling tools,
+    secure payment options and access to customers through OrizzonCart Marketplace.</p>
+    <p>Need help? Contact support@orizzoncart.com.ng</p>
+    <p>The OrizzonCart Team</p>
+  </div>`;
+}
+
+export async function sendMerchantWelcomeEmail(merchant: any) {
+  if (!merchant?.user_id || !merchant?.id) return false;
+
+  const email = await getMerchantAccountEmail(merchant.user_id);
+  if (!email) return false;
+
+  const admin = createAdminClient();
+
+  const { data, error } = await admin.auth.admin.generateLink({
+    type: 'magiclink',
+    email,
+    options: {
+      redirectTo: `${APP_URL}/dashboard`,
+    },
+  });
+
+  if (error) throw error;
+
+  const actionLink = data?.properties?.action_link;
+  if (!actionLink) throw new Error('Supabase did not return a magic link');
+
+  const storeName = merchant.store_name || 'your store';
+
+  const html = lifecycleEmailHTML(
+    'Welcome to OrizzonCart!',
+    'Your store account has been created. Use the secure link below to access your dashboard, add products, configure payments and start selling. You can also publish your store on OrizzonCart Marketplace to reach more customers.',
+    'Open My Store Dashboard',
+    actionLink,
+    storeName
+  );
+
+  return sendLifecycleEmailOnce(
+    'new_merchant_welcome',
+    email,
+    merchant.id,
+    'Welcome to OrizzonCart — your store is ready',
+    html
+  );
+}
+
+export async function sendMerchantActivationSetupEmail(merchantId: string) {
+  const admin = createAdminClient();
+
+  const { data: merchant, error } = await admin
+    .from('merchants')
+    .select('id, user_id, store_name, payment_activated_at')
+    .eq('id', merchantId)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!merchant?.payment_activated_at) return false;
+
+  const activatedAt = new Date(merchant.payment_activated_at).getTime();
+
+  if (
+    !Number.isFinite(activatedAt) ||
+    Date.now() - activatedAt > 24 * 60 * 60 * 1000
+  ) {
+    return false;
+  }
+
+  const email = await getMerchantAccountEmail(merchant.user_id);
+  if (!email) return false;
+
+  const storeName = merchant.store_name || 'your store';
+
+  return sendLifecycleEmailOnce(
+    'merchant_activation_setup',
+    email,
+    merchant.id,
+    'Your OrizzonCart store is activated — complete your setup',
+    lifecycleEmailHTML(
+      'Your store activation is confirmed!',
+      'Your OrizzonCart activation payment has been confirmed. Complete your store setup by adding products, configuring delivery and payout details, verifying your business and publishing on Marketplace.',
+      'Continue Store Setup',
+      `${APP_URL}/dashboard`,
+      storeName
+    )
+  );
+}
+
+export async function sendExistingMerchantMarketplaceCampaign() {
+  const admin = createAdminClient();
+
+  const { data: merchants, error } = await admin
+    .from('merchants')
+    .select('id, user_id, store_name')
+    .eq('is_active', true);
+
+  if (error) throw error;
+
+  const accounts = new Map<string, any>();
+
+  for (const merchant of merchants || []) {
+    try {
+      const email = await getMerchantAccountEmail(merchant.user_id);
+      if (!email || accounts.has(email)) continue;
+
+      accounts.set(email, merchant);
+    } catch (cause) {
+      console.error('Marketplace campaign recipient lookup failed:', cause);
+    }
+  }
+
+  let sent = 0;
+
+  for (const [email, merchant] of accounts) {
+    try {
+      const delivered = await sendLifecycleEmailOnce(
+        'existing_merchant_marketplace_campaign',
+        email,
+        merchant.id,
+        'Reach more customers on OrizzonCart Marketplace',
+        lifecycleEmailHTML(
+          'Put your business in front of more customers',
+          'Your OrizzonCart store is already part of your business journey. Take the next step by joining OrizzonCart Marketplace, where customers can discover products and businesses from different stores.',
+          'Explore OrizzonCart Marketplace',
+          `${APP_URL}/marketplace`,
+          merchant.store_name || 'your business'
+        )
+      );
+
+      if (delivered) sent++;
+    } catch (cause) {
+      console.error('Marketplace campaign email failed:', cause);
+    }
+  }
+
+  return { accountsChecked: accounts.size, campaignEmailsSent: sent };
+}
+
+export async function sendMerchantLifecycleEmails() {
+  const campaign = await sendExistingMerchantMarketplaceCampaign();
+
+  return { ...campaign };
+}
+
 export async function sendMerchantSetupReminders() {
   if (process.env.MERCHANT_SETUP_REMINDERS_ENABLED !== 'true') {
-    return { enabled: false, merchantsChecked: 0, remindersSent: 0 };
+    return {
+      enabled: false,
+      merchantsChecked: 0,
+      remindersSent: 0,
+    };
   }
 
   const admin = createAdminClient();
   const now = Date.now();
-  const initialDelayMs = 24 * 60 * 60 * 1000;
-  const repeatDelayMs = 7 * 24 * 60 * 60 * 1000;
+  const activationDelayMs = 24 * 60 * 60 * 1000;
+  const repeatDelayMs = 24 * 60 * 60 * 1000;
 
   const { data: merchants, error: merchantsError } = await admin
     .from('merchants')
     .select(
-      'id, user_id, store_name, store_slug, created_at, is_active, payment_receiving_status, shipping_mode, payout_method, bank_name, paystack_secret_key, flutterwave_secret_key, business_state, business_address, business_locations, is_verified, is_on_marketplace'
+      'id, user_id, store_name, store_slug, created_at, payment_activated_at, is_active, payment_receiving_status, shipping_mode, payout_method, bank_name, paystack_secret_key, flutterwave_secret_key, business_state, business_address, business_locations, is_verified, is_on_marketplace'
     )
     .eq('is_active', true);
 
   if (merchantsError) throw merchantsError;
 
-  type ReminderContext = {
-    merchant: any;
-    dueSteps: { key: string; label: string; href: string }[];
-    accountEmail: string | null;
-    emailKey: string | null;
-    storeName: string;
-    storeUrl: string;
-  };
+  let remindersSent = 0;
 
-  const contexts: ReminderContext[] = [];
-
-  // First, calculate outstanding steps for every eligible store.
   for (const merchant of merchants || []) {
     try {
-      const createdAt = new Date(merchant.created_at || now).getTime();
-      if (!Number.isFinite(createdAt) || now - createdAt < initialDelayMs) {
+      // Setup reminders begin 24 hours after activation payment,
+      // never 24 hours after account creation.
+      if (!merchant.payment_activated_at) continue;
+
+      const activatedAt = new Date(merchant.payment_activated_at).getTime();
+
+      if (
+        !Number.isFinite(activatedAt) ||
+        now - activatedAt < activationDelayMs
+      ) {
         continue;
       }
 
       const [
         { count: productCount, error: productsError },
         { count: pageCount, error: pagesError },
-        { data: profile, error: profileError },
         { data: previousDeliveries, error: deliveriesError },
       ] = await Promise.all([
         admin
@@ -759,11 +966,6 @@ export async function sendMerchantSetupReminders() {
           .select('id', { count: 'exact', head: true })
           .eq('merchant_id', merchant.id),
         admin
-          .from('profiles')
-          .select('email')
-          .eq('id', merchant.user_id)
-          .maybeSingle(),
-        admin
           .from('merchant_setup_reminder_deliveries')
           .select('step_key, last_sent_at')
           .eq('merchant_id', merchant.id),
@@ -771,7 +973,6 @@ export async function sendMerchantSetupReminders() {
 
       if (productsError) throw productsError;
       if (pagesError) throw pagesError;
-      if (profileError) throw profileError;
       if (deliveriesError) throw deliveriesError;
 
       const hasLocation = Boolean(
@@ -789,56 +990,47 @@ export async function sendMerchantSetupReminders() {
       );
 
       const isVerified = Boolean(merchant.is_verified && hasLocation);
-      const isOnMarketplace = Boolean(merchant.is_on_marketplace);
 
       const steps = [
         {
           key: 'products',
           label: 'Add your first product',
-          href: '/dashboard/products/add',
           done: (productCount || 0) > 0,
         },
         {
           key: 'payments',
           label: 'Activate payments',
-          href: '/dashboard/settings/payment',
           done: merchant.payment_receiving_status === 'ACTIVE',
         },
         {
           key: 'delivery',
           label: 'Set up delivery zones',
-          href: '/dashboard/settings/shipping',
           done: Boolean(merchant.shipping_mode),
         },
         {
           key: 'payout',
           label: 'Connect payout method',
-          href: '/dashboard/settings/payment',
           done: hasPayout,
         },
         {
           key: 'pages',
           label: 'Add a trust page',
-          href: '/dashboard/pages',
           done: (pageCount || 0) > 0,
         },
         {
           key: 'location',
           label: 'Add business location',
-          href: '/dashboard/settings/verification',
           done: hasLocation,
         },
         {
           key: 'verify',
           label: 'Verify your business',
-          href: '/dashboard/settings/verification',
           done: isVerified,
         },
         {
           key: 'marketplace',
           label: 'Go live on Marketplace',
-          href: '/dashboard/settings/marketplace',
-          done: isOnMarketplace && isVerified,
+          done: Boolean(merchant.is_on_marketplace && isVerified),
         },
       ];
 
@@ -851,114 +1043,17 @@ export async function sendMerchantSetupReminders() {
 
       const dueSteps = steps.filter((step) => {
         if (step.done) return false;
+
         const lastSentAt = deliveryMap.get(step.key) as number | undefined;
-        return !lastSentAt || now - lastSentAt >= repeatDelayMs;
+
+        return (
+          !lastSentAt ||
+          now - lastSentAt >= repeatDelayMs
+        );
       });
 
       if (!dueSteps.length) continue;
 
-      const rawEmail = profile?.email;
-      const accountEmail =
-        typeof rawEmail === 'string' && rawEmail.includes('@')
-          ? rawEmail.trim()
-          : null;
-
-      contexts.push({
-        merchant,
-        dueSteps,
-        accountEmail,
-        emailKey: accountEmail ? accountEmail.toLowerCase() : null,
-        storeName: merchant.store_name || 'Your OrizzonCart store',
-        storeUrl: merchant.store_slug
-          ? `${APP_URL}/store/${merchant.store_slug}`
-          : APP_URL,
-      });
-    } catch (cause) {
-      console.error(
-        `Setup reminder preparation failed for merchant ${merchant.id}:`,
-        cause
-      );
-    }
-  }
-
-  // Group all stores belonging to the same account email into one digest.
-  const emailGroups = new Map<string, ReminderContext[]>();
-
-  for (const context of contexts) {
-    if (!context.emailKey) continue;
-    const group = emailGroups.get(context.emailKey) || [];
-    group.push(context);
-    emailGroups.set(context.emailKey, group);
-  }
-
-  const successfulEmailGroups = new Set<string>();
-
-  if (process.env.RESEND_API_KEY) {
-    for (const [emailKey, group] of emailGroups) {
-      try {
-        const storeSections = group.map((context) => {
-          const rows = context.dueSteps
-            .map(
-              (step) =>
-                `<li style="margin:10px 0"><a href="${APP_URL}${step.href}" style="color:#7c3aed;font-weight:600">${escapeHTML(step.label)}</a></li>`
-            )
-            .join('');
-
-          return `
-            <section style="margin:22px 0;padding:18px;background:#f9fafb;border-radius:10px">
-              <h2 style="font-size:18px">${escapeHTML(context.storeName)}</h2>
-              <p>Complete these remaining setup steps:</p>
-              <ul style="padding-left:22px">${rows}</ul>
-              <p><a href="${escapeHTML(context.storeUrl)}">View this store</a></p>
-            </section>
-          `;
-        }).join('');
-
-        const totalSteps = group.reduce(
-          (total, context) => total + context.dueSteps.length,
-          0
-        );
-
-        const subject =
-          group.length === 1
-            ? `Complete your ${group[0].storeName} setup`
-            : `Your OrizzonCart stores have setup steps to complete`;
-
-        const result = await getResend().emails.send({
-          from: FROM_EMAIL,
-          to: group[0].accountEmail!,
-          subject,
-          html: `
-            <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#1f2937;line-height:1.6">
-              <h1 style="font-size:22px">Let's get your stores ready</h1>
-              <p>You have ${totalSteps} outstanding setup step${totalSteps === 1 ? '' : 's'} across ${group.length} store${group.length === 1 ? '' : 's'} on OrizzonCart.</p>
-              ${storeSections}
-              <p style="margin-top:24px">
-                <a href="${APP_URL}/dashboard" style="background:#7c3aed;color:white;padding:12px 18px;border-radius:8px;text-decoration:none">
-                  Open your dashboard
-                </a>
-              </p>
-              <p style="color:#9ca3af;font-size:12px">OrizzonCart merchant notifications</p>
-            </div>
-          `,
-        });
-
-        if (result.error) throw result.error;
-        successfulEmailGroups.add(emailKey);
-      } catch (cause) {
-        console.error(`Merchant setup digest email failed for ${emailKey}:`, cause);
-      }
-    }
-  }
-
-  // Push remains per store and is sent only to opted-in subscriptions.
-  let remindersSent = 0;
-
-  for (const context of contexts) {
-    const { merchant, dueSteps, emailKey, storeName } = context;
-    let pushSent = false;
-
-    try {
       const [
         { data: settings },
         { data: secrets },
@@ -980,6 +1075,8 @@ export async function sendMerchantSetupReminders() {
           .eq('merchant_id', merchant.id),
       ]);
 
+      let pushSent = false;
+
       if (
         settings?.vapid_public &&
         secrets?.vapid_private &&
@@ -992,8 +1089,8 @@ export async function sendMerchantSetupReminders() {
         );
 
         const payload = JSON.stringify({
-          title: `Finish setting up ${storeName}`,
-          body: `${dueSteps.length} dashboard setup step${dueSteps.length === 1 ? '' : 's'} still need your attention.`,
+          title: `Finish setting up ${merchant.store_name || 'your store'}`,
+          body: `${dueSteps.length} setup step${dueSteps.length === 1 ? '' : 's'} still need your attention.`,
           url: '/dashboard',
         });
 
@@ -1009,9 +1106,11 @@ export async function sendMerchantSetupReminders() {
               },
               payload
             );
+
             pushSent = true;
           } catch (cause) {
             const statusCode = (cause as { statusCode?: number })?.statusCode;
+
             if (statusCode === 404 || statusCode === 410) {
               await admin
                 .from('push_subscriptions')
@@ -1023,16 +1122,11 @@ export async function sendMerchantSetupReminders() {
           }
         }
       }
-    } catch (cause) {
-      console.error('Merchant setup push delivery failed:', cause);
-    }
 
-    const emailSent = Boolean(emailKey && successfulEmailGroups.has(emailKey));
-
-    // Record only when the account digest or this store's push was delivered.
-    if (emailSent || pushSent) {
-      try {
+      // Track only successfully delivered push reminders.
+      if (pushSent) {
         const sentAt = new Date().toISOString();
+
         const { error: saveError } = await admin
           .from('merchant_setup_reminder_deliveries')
           .upsert(
@@ -1045,16 +1139,13 @@ export async function sendMerchantSetupReminders() {
           );
 
         if (saveError) throw saveError;
+
         remindersSent += dueSteps.length;
-      } catch (cause) {
-        console.error(
-          `Setup reminder delivery tracking failed for merchant ${merchant.id}:`,
-          cause
-        );
       }
-    } else if (!context.accountEmail) {
-      console.warn(
-        `Setup reminder skipped for merchant ${merchant.id}: account email unavailable and no push delivery succeeded.`
+    } catch (cause) {
+      console.error(
+        `Setup reminder failed for merchant ${merchant.id}:`,
+        cause
       );
     }
   }
@@ -1063,6 +1154,5 @@ export async function sendMerchantSetupReminders() {
     enabled: true,
     merchantsChecked: merchants?.length || 0,
     remindersSent,
-    accountDigests: successfulEmailGroups.size,
   };
 }

@@ -1,4 +1,5 @@
 'use client';
+
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -7,7 +8,11 @@ function urlBase64ToUint8Array(base64String: string) {
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+
   return outputArray;
 }
 
@@ -16,49 +21,94 @@ export function DashboardFooter() {
   const [alertsOn, setAlertsOn] = useState(false);
 
   useEffect(() => {
-    const onPrompt = (e: any) => { e.preventDefault(); setDeferred(e); };
+    const onPrompt = (e: any) => {
+      e.preventDefault();
+      setDeferred(e);
+    };
+
     window.addEventListener('beforeinstallprompt', onPrompt);
-    if ('Notification' in window && Notification.permission === 'granted') setAlertsOn(true);
+
+    if ('Notification' in window && Notification.permission === 'granted') {
+      setAlertsOn(true);
+    }
+
     return () => window.removeEventListener('beforeinstallprompt', onPrompt);
   }, []);
 
   const install = async () => {
-    if (!deferred) { toast.info('Use your browser menu → "Add to Home screen"'); return; }
+    if (!deferred) {
+      toast.info('Use your browser menu → "Add to Home screen"');
+      return;
+    }
+
     deferred.prompt();
     setDeferred(null);
   };
 
   const enableAlerts = async () => {
     try {
-      if (!('serviceWorker' in navigator) || !('PushManager' in window)) { toast.error('This browser does not support alerts'); return; }
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        toast.error('This browser does not support alerts');
+        return;
+      }
+
       const perm = await Notification.requestPermission();
-      if (perm !== 'granted') { toast.error('Notification permission denied'); return; }
+
+      if (perm !== 'granted') {
+        toast.error('Notification permission denied');
+        return;
+      }
+
       const vapidRes = await fetch('/api/notifications/vapid');
+      if (!vapidRes.ok) throw new Error('Could not load notification settings');
+
       const { publicKey } = await vapidRes.json();
+      if (!publicKey) throw new Error('Notification key is unavailable');
+
       const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
-      const res = await fetch('/api/notifications/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub.toJSON()) });
-      if (!res.ok) throw new Error();
+      const existing = await reg.pushManager.getSubscription();
+
+      const sub = existing || await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+
+      const res = await fetch('/api/notifications/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sub.toJSON()),
+      });
+
+      if (!res.ok) throw new Error('Subscription failed');
+
       setAlertsOn(true);
-      toast.success('🔔 Order alerts ON! You will be pinged on every new order.');
+      toast.success('Order alerts enabled on this device');
     } catch {
       toast.error('Could not enable alerts on this device');
     }
   };
 
   return (
-    <footer className="mt-12 border-t border-gray-200 bg-white rounded-2xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-      <p className="text-xs text-gray-500 text-center sm:text-left">
-        OrizzonCart v1.0 • Powered by OrizzonS • Built for Nigerian businesses 🇳🇬
-      </p>
-      <div className="flex gap-2 flex-wrap justify-center">
-        <button onClick={install} className="px-4 py-2.5 bg-purple-600 text-white rounded-xl text-xs font-bold hover:bg-purple-700">
-          📲 Install App
-        </button>
-        <button onClick={enableAlerts} disabled={alertsOn} className={`px-4 py-2.5 rounded-xl text-xs font-bold ${alertsOn ? 'bg-green-100 text-green-700' : 'bg-gray-900 text-white hover:bg-gray-800'}`}>
-          {alertsOn ? '🔔 Alerts ON' : '🔕 Enable Order Alerts'}
-        </button>
-      </div>
-    </footer>
+    <div className="fixed bottom-5 right-4 z-[60] flex flex-col items-end gap-2">
+      <button
+        onClick={install}
+        className="rounded-full border border-gray-200 bg-white/95 px-4 py-2 text-xs font-semibold text-gray-700 shadow-lg backdrop-blur hover:bg-gray-50"
+      >
+        📲 Install App
+      </button>
+
+      <button
+        onClick={enableAlerts}
+        disabled={alertsOn}
+        aria-label="Stay updated with order alerts"
+        className={`rounded-full px-5 py-3 text-sm font-bold shadow-xl transition ${
+          alertsOn
+            ? 'bg-green-100 text-green-800'
+            : 'bg-gray-900 text-white hover:bg-gray-800'
+        }`}
+      >
+        {alertsOn ? '🔔 Order alerts enabled' : 'Stay updated with order alerts 📢'}
+      </button>
+    </div>
   );
 }

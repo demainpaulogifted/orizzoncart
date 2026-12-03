@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar';
 import { MerchantTour } from '@/components/dashboard/MerchantTour';
 import { NavigationFeedback } from '@/components/ui/NavigationFeedback';
+import { DashboardFooter } from '@/components/dashboard/DashboardFooter';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -64,6 +65,7 @@ export default async function DashboardLayout({
   return (
     <div className="min-h-screen bg-slate-100">
       <NavigationFeedback />
+      {merchant ? <DashboardFooter /> : null}
       <DashboardSidebar
         merchant={merchant}
         merchants={list}

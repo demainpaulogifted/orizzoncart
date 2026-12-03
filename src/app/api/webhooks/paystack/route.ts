@@ -1,3 +1,4 @@
+import { sendMerchantActivationSetupEmail } from '@/lib/notify';
 
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
@@ -173,6 +174,12 @@ async function completeMerchantActivation(admin: any, tx: any) {
     .eq('id', tx.merchant_id);
 
   if (error) throw error;
+  try {
+    await sendMerchantActivationSetupEmail(tx.merchant_id);
+  } catch (notificationError) {
+    console.error('Merchant activation email failed:', notificationError);
+  }
+
 }
 
 export async function GET(request: NextRequest) {
