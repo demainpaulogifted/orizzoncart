@@ -5,7 +5,7 @@ const PLATFORM_PATHS = [
   '/forgot-password', '/reset-password', '/checkout', '/payment',
   '/track-order', '/about', '/contact', '/privacy', '/terms', '/d/',
   '/invite',
-  '/icon.png', '/apple-icon.png', '/manifest.webmanifest', '/manifest.json',
+  '/icon.png', '/apple-icon.png', '/manifest.webmanifest', '/manifest.json', '/manifest-marketplace.json',
   '/sw.js', '/robots.txt', '/sitemap.xml',
   '/sitemap.txt', '/rss.xml', '/atom.xml',
 ];
