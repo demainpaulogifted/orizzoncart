@@ -130,7 +130,7 @@ export function MarketplaceAppExperience() {
     <>
       <button
         type="button"
-        onClick={() => setShowModal(true)}
+        onClick={handleInstall}
         disabled={installing}
         aria-label="Install OrizzonCart Marketplace"
         className="fixed right-3 bottom-20 z-[60] inline-flex items-center justify-center whitespace-nowrap rounded-full border border-purple-200 bg-purple-700 px-4 py-3 text-xs font-extrabold text-white shadow-xl hover:bg-purple-800 disabled:opacity-60"
