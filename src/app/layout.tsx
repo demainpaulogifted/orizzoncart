@@ -4,6 +4,7 @@ import Script from 'next/script';                       // ← added
 import './globals.css';
 import { Toaster } from 'sonner';
 import { ConsentManager } from '@/components/privacy/ConsentManager';
+import { MarketplaceAppExperience } from '@/components/marketplace/MarketplaceAppExperience';
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from '@vercel/analytics/next';
 
@@ -161,6 +162,21 @@ export default async function RootLayout({
     <html lang="en">
       <head>
         <link rel="manifest" href={appManifest} />
+
+        {isMarketplace && (
+          <Script id="marketplace-install-event-capture" strategy="beforeInteractive">
+            {`
+              (function () {
+                window.addEventListener('beforeinstallprompt', function (event) {
+                  event.preventDefault();
+                  window.__ORIZZON_MARKETPLACE_INSTALL_PROMPT__ = event;
+                  window.dispatchEvent(new Event('orizzon-marketplace-install-ready'));
+                });
+              })();
+            `}
+          </Script>
+        )}
+
         {(isMainSite || isMarketplace) && (
           <>
             <link
@@ -194,6 +210,8 @@ export default async function RootLayout({
           enableAds={isMainSite || isMarketplace || isMerchantStorefront}
           showSettingsButton={!isMarketplace}
         />
+
+        {isMarketplace && <MarketplaceAppExperience />}
 
         <script
           type="application/ld+json"
