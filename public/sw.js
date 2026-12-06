@@ -1,64 +1,101 @@
-const CACHE = 'orizzoncart-marketplace-v4';
+const CACHE = 'orizzoncart-marketplace-v5';
+const CACHE_PREFIX = 'orizzoncart-marketplace-';
+
+// The same script is also registered at "/" for admin push notifications.
+// Only the /marketplace registration handles Marketplace page requests.
+const registrationPath =
+  new URL(self.registration.scope).pathname.replace(/\/+$/, '') || '/';
+const isMarketplaceWorker = registrationPath === '/marketplace';
+
 const SHELL = [
-  '/',
   '/marketplace',
   '/manifest-marketplace.json',
-  '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
   '/icon-512-maskable.png'
 ];
 
+function isMarketplacePath(pathname) {
+  return pathname === '/marketplace' || pathname.startsWith('/marketplace/');
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE)
-      .then((cache) => Promise.allSettled(SHELL.map((url) => cache.add(url))))
-      .then(() => self.skipWaiting())
-  );
+  event.waitUntil((async () => {
+    if (isMarketplaceWorker) {
+      const cache = await caches.open(CACHE);
+      await Promise.allSettled(SHELL.map((url) => cache.add(url)));
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE)
+        .map((key) => caches.delete(key))
+    );
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== location.origin) return;
 
-  if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(event.request, copy));
-          return res;
-        })
-        .catch(() => caches.match(event.request).then((m) => m || caches.match('/marketplace') || caches.match('/')))
-    );
+  // Root worker remains available for admin push but never caches the main site.
+  if (
+    !isMarketplaceWorker ||
+    event.request.method !== 'GET' ||
+    url.origin !== self.location.origin ||
+    !isMarketplacePath(url.pathname)
+  ) {
     return;
   }
 
-  event.respondWith(
-    caches.match(event.request).then((matched) => {
-      if (matched) return matched;
-      return fetch(event.request).then((res) => {
-        if (res.ok && (url.pathname.startsWith('/_next/static') || url.pathname.endsWith('.png') || url.pathname.endsWith('.svg') || url.pathname.endsWith('.woff2') || url.pathname.endsWith('.json'))) {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(event.request, copy));
+  if (event.request.mode === 'navigate') {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(event.request);
+        if (response.ok) {
+          const cache = await caches.open(CACHE);
+          await cache.put(event.request, response.clone());
         }
-        return res;
-      });
-    })
-  );
+        return response;
+      } catch {
+        return (
+          await caches.match(event.request) ||
+          await caches.match('/marketplace') ||
+          Response.error()
+        );
+      }
+    })());
+    return;
+  }
+
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const matched = await cache.match(event.request);
+    if (matched) return matched;
+
+    const response = await fetch(event.request);
+    if (
+      response.ok &&
+      /\.(?:png|svg|webp|woff2|json)$/i.test(url.pathname)
+    ) {
+      await cache.put(event.request, response.clone());
+    }
+    return response;
+  })());
 });
 
 self.addEventListener('push', (event) => {
   let data = {};
-  try { data = event.data ? event.data.json() : {}; } catch {}
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {}
+
   event.waitUntil(
     self.registration.showNotification(data.title || 'OrizzonCart', {
       body: data.body || '',
@@ -71,13 +108,15 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || '/marketplace';
+  const url =
+    (event.notification.data && event.notification.data.url) || '/marketplace';
+
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      for (const c of list) {
-        if ('focus' in c) {
-          c.navigate(url);
-          return c.focus();
+      for (const client of list) {
+        if ('focus' in client) {
+          client.navigate(url);
+          return client.focus();
         }
       }
       return clients.openWindow(url);

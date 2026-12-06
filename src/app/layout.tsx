@@ -151,7 +151,7 @@ export default async function RootLayout({
 
   const isMainSite =
     host === 'orizzoncart.com.ng' || host === 'www.orizzoncart.com.ng';
-  const isMarketplace = host === 'marketplace.orizzoncart.com.ng';
+  const isMarketplace = appManifest === '/manifest-marketplace.json';
   const isMerchantStorefront =
     host.endsWith('.orizzoncart.com.ng') &&
     host !== 'www.orizzoncart.com.ng' &&
@@ -183,13 +183,13 @@ export default async function RootLayout({
               rel="alternate"
               type="application/rss+xml"
               title={isMarketplace ? "OrizzonCart Marketplace RSS Feed" : "OrizzonCart Blog RSS Feed"}
-              href={`${isMarketplace ? "https://marketplace.orizzoncart.com.ng" : "https://orizzoncart.com.ng"}/rss.xml`}
+              href="https://orizzoncart.com.ng/rss.xml"
             />
             <link
               rel="alternate"
               type="application/atom+xml"
               title={isMarketplace ? "OrizzonCart Marketplace Atom Feed" : "OrizzonCart Blog Atom Feed"}
-              href={`${isMarketplace ? "https://marketplace.orizzoncart.com.ng" : "https://orizzoncart.com.ng"}/atom.xml`}
+              href="https://orizzoncart.com.ng/atom.xml"
             />
           </>
         )}

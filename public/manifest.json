@@ -1,16 +1,32 @@
 {
-  "name": "OrizzonCart Marketplace",
-  "short_name": "OrizzonCart Market",
-  "description": "Shop products and limited-time deals from verified OrizzonCart stores.",
-  "start_url": "/marketplace",
+  "id": "/",
+  "name": "OrizzonCart",
+  "short_name": "OrizzonCart",
+  "description": "Launch and manage your online store with OrizzonCart.",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#F5F3FF",
   "theme_color": "#8B5CF6",
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }
