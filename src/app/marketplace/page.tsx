@@ -8,7 +8,6 @@ import { THEMES } from '@/lib/themes';
 import { ProductCardAddButton } from '@/components/marketplace/ProductCardAddButton';
 import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottomNav';
 import { FlashSaleBanner } from '@/components/marketplace/FlashSaleBanner';
-import { MarketplaceAppExperience } from '@/components/marketplace/MarketplaceAppExperience';
 import { VisitorPushOptIn } from '@/components/marketplace/VisitorPushOptIn';
 import { parseAffinityCookie, rankActiveStores } from '@/lib/active-stores-feed';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
@@ -236,7 +235,6 @@ export default async function MarketplacePage() {
 
   return (
     <>
-      <MarketplaceAppExperience />
       <VisitorPushOptIn />
 
       <div className="min-h-screen bg-gray-50 pb-24">

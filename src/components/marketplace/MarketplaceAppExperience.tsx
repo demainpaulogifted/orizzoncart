@@ -8,11 +8,18 @@ interface InstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+declare global {
+  interface Window {
+    __ORIZZON_MARKETPLACE_INSTALL_PROMPT__?: InstallPromptEvent | null;
+  }
+}
+
 export function MarketplaceAppExperience() {
   const [promptEvent, setPromptEvent] = useState<InstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [nativeApp, setNativeApp] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [showModal, setShowModal] = useState(false);
 
   useEffect(() => {
     const capacitor = (window as any).Capacitor;
@@ -25,10 +32,10 @@ export function MarketplaceAppExperience() {
     if (isNative) return;
 
     const checkInstalled = () => {
-      setInstalled(
+      const standalone =
         window.matchMedia('(display-mode: standalone)').matches ||
-        (navigator as Navigator & { standalone?: boolean }).standalone === true
-      );
+        (navigator as Navigator & { standalone?: boolean }).standalone === true;
+      setInstalled(standalone);
     };
 
     checkInstalled();
@@ -38,19 +45,38 @@ export function MarketplaceAppExperience() {
         .catch((error) => console.error('Marketplace service worker:', error));
     }
 
+    // Recover an install event captured before React hydration.
+    if (window.__ORIZZON_MARKETPLACE_INSTALL_PROMPT__) {
+      setPromptEvent(window.__ORIZZON_MARKETPLACE_INSTALL_PROMPT__ || null);
+    }
+
     const handlePrompt = (event: Event) => {
       event.preventDefault();
-      setPromptEvent(event as InstallPromptEvent);
+      const installEvent = event as InstallPromptEvent;
+      window.__ORIZZON_MARKETPLACE_INSTALL_PROMPT__ = installEvent;
+      setPromptEvent(installEvent);
     };
 
     const handleInstalled = () => {
       setInstalled(true);
       setPromptEvent(null);
+      window.__ORIZZON_MARKETPLACE_INSTALL_PROMPT__ = null;
+      setShowModal(false);
       toast.success('OrizzonCart Marketplace installed!');
     };
 
     window.addEventListener('beforeinstallprompt', handlePrompt);
     window.addEventListener('appinstalled', handleInstalled);
+
+    // Show the Marketplace install invitation once per browser session.
+    try {
+      if (!sessionStorage.getItem('orizzon-marketplace-install-invited')) {
+        setShowModal(true);
+        sessionStorage.setItem('orizzon-marketplace-install-invited', '1');
+      }
+    } catch {
+      // The persistent Install App button remains available.
+    }
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handlePrompt);
@@ -61,33 +87,39 @@ export function MarketplaceAppExperience() {
   async function handleInstall() {
     if (installed) {
       toast.success('Marketplace is already installed');
+      setShowModal(false);
       return;
     }
 
-    if (!promptEvent) {
+    const availablePrompt =
+      promptEvent || window.__ORIZZON_MARKETPLACE_INSTALL_PROMPT__ || null;
+
+    if (!availablePrompt) {
       toast.info(
         /iphone|ipad|ipod/i.test(navigator.userAgent)
-          ? 'Tap Share, then Add to Home Screen.'
-          : 'Open Chrome menu (⋮), then choose Install app or Add to Home screen.'
+          ? 'To install: tap Share, then Add to Home Screen.'
+          : 'To install: open Chrome menu (⋮), then choose Install app or Add to Home screen.'
       );
       return;
     }
 
     setInstalling(true);
     try {
-      await promptEvent.prompt();
-      const choice = await promptEvent.userChoice;
+      await availablePrompt.prompt();
+      const choice = await availablePrompt.userChoice;
 
       if (choice.outcome === 'accepted') {
         toast.success('Installing OrizzonCart Marketplace…');
+        setShowModal(false);
       } else {
-        toast.message('Installation was cancelled');
+        toast.message('You can install Marketplace whenever you are ready.');
       }
     } catch (error) {
-      console.error('Install prompt failed:', error);
+      console.error('Marketplace install prompt failed:', error);
       toast.error('The install prompt could not open. Try the browser menu.');
     } finally {
       setPromptEvent(null);
+      window.__ORIZZON_MARKETPLACE_INSTALL_PROMPT__ = null;
       setInstalling(false);
     }
   }
@@ -95,14 +127,65 @@ export function MarketplaceAppExperience() {
   if (nativeApp || installed) return null;
 
   return (
-    <button
-      type="button"
-      onClick={handleInstall}
-      disabled={installing}
-      aria-label="Install OrizzonCart Marketplace"
-      className="fixed right-3 bottom-20 z-[60] inline-flex items-center justify-center whitespace-nowrap rounded-full border border-purple-200 bg-purple-700 px-4 py-3 text-xs font-extrabold text-white shadow-xl hover:bg-purple-800 disabled:opacity-60"
-    >
-      {installing ? 'Opening installer…' : '📲 Install App'}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => setShowModal(true)}
+        disabled={installing}
+        aria-label="Install OrizzonCart Marketplace"
+        className="fixed right-3 bottom-20 z-[60] inline-flex items-center justify-center whitespace-nowrap rounded-full border border-purple-200 bg-purple-700 px-4 py-3 text-xs font-extrabold text-white shadow-xl hover:bg-purple-800 disabled:opacity-60"
+      >
+        📲 {installing ? 'Opening installer…' : 'Install App'}
+      </button>
+
+      {showModal && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setShowModal(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="marketplace-install-title"
+            className="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl"
+          >
+            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-purple-100 text-3xl">
+              🛍️
+            </div>
+            <h2 id="marketplace-install-title" className="text-xl font-extrabold text-gray-900">
+              Get OrizzonCart Marketplace
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-gray-600">
+              Install the Marketplace on your phone for a faster, app-like shopping experience.
+              Discover stores and shop whenever you want.
+            </p>
+            <button
+              type="button"
+              onClick={handleInstall}
+              disabled={installing}
+              className="mt-5 w-full rounded-full bg-purple-700 px-5 py-3.5 text-sm font-extrabold text-white shadow-lg hover:bg-purple-800 disabled:opacity-60"
+            >
+              {installing ? 'Opening installer…' : '📲 Install Marketplace App'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowModal(false)}
+              className="mt-3 w-full rounded-full px-5 py-3 text-sm font-semibold text-gray-500 hover:bg-gray-100"
+            >
+              Continue browsing
+            </button>
+            {!promptEvent && (
+              <p className="mt-3 text-xs text-gray-400">
+                If your browser does not show the installer, use its menu and select
+                Install app or Add to Home screen.
+              </p>
+            )}
+          </section>
+        </div>
+      )}
+    </>
   );
 }
