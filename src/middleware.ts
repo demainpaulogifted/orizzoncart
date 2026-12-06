@@ -20,22 +20,44 @@ export function middleware(req: NextRequest) {
   const host = (req.headers.get('host') || '').toLowerCase();
   const { pathname } = req.nextUrl;
 
-  // Permanently redirect the main domain's marketplace paths
-  // to the dedicated marketplace subdomain.
+  // Canonical Marketplace address: orizzoncart.com.ng/marketplace.
   const hostname = host.split(':')[0];
 
+  // Redirect the legacy Marketplace subdomain to the main-domain path.
+  if (MARKETPLACE_HOSTS.has(hostname)) {
+    const url = req.nextUrl.clone();
+    url.protocol = 'https:';
+    url.hostname = 'orizzoncart.com.ng';
+
+    if (pathname === '/' || pathname === '') {
+      url.pathname = '/marketplace';
+    } else if (pathname.startsWith('/merchantprofile/')) {
+      const slug = pathname.slice('/merchantprofile/'.length);
+      url.pathname = `/marketplace/store/${slug}`;
+    } else if (
+      pathname === '/marketplace' ||
+      pathname.startsWith('/marketplace/')
+    ) {
+      url.pathname = pathname;
+    } else {
+      url.pathname = `/marketplace${pathname}`;
+    }
+
+    return NextResponse.redirect(url, 308);
+  }
+
+  // Also keep www Marketplace visits on the canonical non-www host.
   if (
-    (hostname === 'orizzoncart.com.ng' ||
-      hostname === 'www.orizzoncart.com.ng') &&
+    hostname === 'www.orizzoncart.com.ng' &&
     (pathname === '/marketplace' || pathname.startsWith('/marketplace/'))
   ) {
     const url = req.nextUrl.clone();
     url.protocol = 'https:';
-    url.hostname = 'marketplace.orizzoncart.com.ng';
+    url.hostname = 'orizzoncart.com.ng';
     return NextResponse.redirect(url, 308);
   }
 
-  const isMarketplaceHost = MARKETPLACE_HOSTS.has(host);
+  const isMarketplaceHost = MARKETPLACE_HOSTS.has(hostname);
 
   // Invite deep link: /invite/{code} → cookie + signup (except join/dashboard)
   {
@@ -57,7 +79,7 @@ export function middleware(req: NextRequest) {
     }
   }
 
-  const isMarketplacePath = pathname.startsWith('/marketplace') || isMarketplaceHost;
+  const isMarketplacePath = pathname === '/marketplace' || pathname.startsWith('/marketplace/') || isMarketplaceHost;
 
   requestHeaders.set(
     'x-app-manifest',

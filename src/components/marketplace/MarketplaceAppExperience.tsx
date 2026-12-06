@@ -32,16 +32,20 @@ export function MarketplaceAppExperience() {
     if (isNative) return;
 
     const checkInstalled = () => {
-      const standalone =
-        window.matchMedia('(display-mode: standalone)').matches ||
-        (navigator as Navigator & { standalone?: boolean }).standalone === true;
-      setInstalled(standalone);
+      let marketplaceInstalled = false;
+      try {
+        marketplaceInstalled =
+          window.localStorage.getItem('orizzon-marketplace-installed') === '1';
+      } catch {
+        // Keep the Marketplace install button available if storage is blocked.
+      }
+      setInstalled(marketplaceInstalled);
     };
 
     checkInstalled();
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' })
+      navigator.serviceWorker.register('/sw.js', { scope: '/marketplace' })
         .catch((error) => console.error('Marketplace service worker:', error));
     }
 
@@ -58,6 +62,11 @@ export function MarketplaceAppExperience() {
     };
 
     const handleInstalled = () => {
+      try {
+        window.localStorage.setItem('orizzon-marketplace-installed', '1');
+      } catch {
+        // Installation still succeeded even if storage is unavailable.
+      }
       setInstalled(true);
       setPromptEvent(null);
       window.__ORIZZON_MARKETPLACE_INSTALL_PROMPT__ = null;
@@ -135,7 +144,7 @@ export function MarketplaceAppExperience() {
         aria-label="Install OrizzonCart Marketplace"
         className="fixed right-3 bottom-20 z-[60] inline-flex items-center justify-center whitespace-nowrap rounded-full border border-purple-200 bg-purple-700 px-4 py-3 text-xs font-extrabold text-white shadow-xl hover:bg-purple-800 disabled:opacity-60"
       >
-        📲 {installing ? 'Opening installer…' : 'Install App'}
+        📲 {installing ? 'Opening installer…' : 'Install Marketplace'}
       </button>
 
       {showModal && (

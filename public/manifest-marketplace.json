@@ -4,7 +4,7 @@
   "short_name": "Marketplace",
   "description": "Shop from verified Nigerian businesses. Flash deals, secure payments, trackable delivery.",
   "start_url": "/marketplace",
-  "scope": "/",
+  "scope": "/marketplace",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#f9fafb",
