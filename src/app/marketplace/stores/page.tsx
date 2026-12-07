@@ -47,7 +47,8 @@ export default async function ActiveStoresPage() {
     .eq('is_on_marketplace', true)
     .eq('payment_receiving_status', 'ACTIVE')
     .eq('is_verified', true)
-    .eq('is_active', true);
+    .eq('is_active', true)
+      .eq('merchant_type', 'physical');
 
   const ranked = rankActiveStores(merchants || [], affinityIds, sessionSeed);
 

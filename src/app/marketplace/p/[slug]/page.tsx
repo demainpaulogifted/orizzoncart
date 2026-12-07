@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
@@ -9,6 +10,118 @@ import { insertShuffledFeedAds } from '@/lib/adsense-feed';
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 
 export const dynamic = 'force-dynamic';
+
+const MAIN_URL = 'https://orizzoncart.com.ng';
+
+type ProductMetadataProps = {
+  params: Promise<{ slug: string }>;
+};
+
+function getProductImageUrls(images: unknown): string[] {
+  if (!Array.isArray(images)) return [];
+
+  const urls = new Set<string>();
+
+  for (const image of images) {
+    const candidate =
+      typeof image === 'string'
+        ? image
+        : image && typeof image === 'object'
+          ? (image as { url?: unknown; src?: unknown }).url ??
+            (image as { url?: unknown; src?: unknown }).src
+          : null;
+
+    if (typeof candidate !== 'string' || !candidate.trim()) continue;
+
+    try {
+      const parsed = new URL(candidate.trim());
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        urls.add(parsed.toString());
+      }
+    } catch {
+      // Ignore invalid product image URLs.
+    }
+  }
+
+  return [...urls];
+}
+
+export async function generateMetadata({
+  params,
+}: ProductMetadataProps): Promise<Metadata> {
+  const { slug } = await params;
+  const admin = createAdminClient();
+
+  const { data: product } = await admin
+    .from('products')
+    .select('name, slug, description, images, merchant_id, is_active, is_digital')
+    .eq('slug', slug)
+    .eq('is_active', true)
+    .eq('is_digital', false)
+    .maybeSingle();
+
+  if (!product) {
+    return {
+      title: 'Product not found | OrizzonCart Marketplace',
+      robots: { index: false, follow: false },
+    };
+  }
+
+  const { data: merchant } = await admin
+    .from('merchants')
+    .select('is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type')
+    .eq('id', product.merchant_id)
+    .maybeSingle();
+
+  const indexable = Boolean(
+    merchant &&
+    merchant.is_active &&
+    merchant.merchant_type === 'physical' &&
+    merchant.is_verified &&
+    merchant.is_on_marketplace &&
+    merchant.payment_receiving_status === 'ACTIVE'
+  );
+
+  const pageUrl =
+    `${MAIN_URL}/marketplace/p/${encodeURIComponent(product.slug || slug)}`;
+
+  const description = String(
+    product.description || `Shop ${product.name} on OrizzonCart Marketplace.`
+  )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+
+  const imageUrls = getProductImageUrls(product.images);
+
+  return {
+    title: `${product.name} | OrizzonCart Marketplace`,
+    description,
+    alternates: { canonical: pageUrl },
+    robots: { index: indexable, follow: true },
+    openGraph: {
+      title: `${product.name} | OrizzonCart Marketplace`,
+      description,
+      url: pageUrl,
+      siteName: 'OrizzonCart Marketplace',
+      type: 'website',
+      ...(imageUrls.length
+        ? {
+            images: imageUrls.slice(0, 4).map((url) => ({
+              url,
+              alt: product.name,
+            })),
+          }
+        : {}),
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: `${product.name} | OrizzonCart Marketplace`,
+      description,
+      images: imageUrls.length ? imageUrls.slice(0, 4) : undefined,
+    },
+  };
+}
 
 export default async function MarketplaceProductPage({
   params,
@@ -23,21 +136,39 @@ export default async function MarketplaceProductPage({
     .select('id, name, slug, price, compare_at_price, description, images, merchant_id, is_active')
     .eq('slug', slug)
     .eq('is_active', true)
+    .eq('is_digital', false)
     .maybeSingle();
 
   if (!product) notFound();
 
   const { data: merchant } = await admin
     .from('merchants')
-    .select('id, store_name, store_slug, logo_url')
+    .select('id, store_name, store_slug, logo_url, is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type')
     .eq('id', product.merchant_id)
     .maybeSingle();
+
+  if (
+    !merchant ||
+    !merchant.is_active ||
+    merchant.merchant_type !== 'physical' ||
+    !merchant.is_verified ||
+    !merchant.is_on_marketplace ||
+    merchant.payment_receiving_status !== 'ACTIVE' ||
+    !merchant.store_slug
+  ) {
+    notFound();
+  }
 
   const { data: more } = await admin
     .from('products')
     .select('id, name, slug, price, images, merchants!inner(store_name, store_slug, is_on_marketplace)')
     .eq('is_active', true)
     .eq('merchants.is_on_marketplace', true)
+    .eq('merchants.is_active', true)
+    .eq('merchants.is_verified', true)
+    .eq('merchants.payment_receiving_status', 'ACTIVE')
+    .eq('merchants.merchant_type', 'physical')
+    .eq('is_digital', false)
     .neq('id', product.id)
     .order('created_at', { ascending: false })
     .limit(24);

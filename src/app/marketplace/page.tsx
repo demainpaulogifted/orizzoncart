@@ -15,6 +15,8 @@ import { getCurrencySymbol } from '@/lib/geo/country-currency';
 
 export const dynamic = 'force-dynamic';
 
+const MAIN_URL = 'https://orizzoncart.com.ng';
+
 export const metadata = {
   title: 'OrizzonCart Marketplace — Shop Verified Nigerian Stores Online',
   description:
@@ -26,12 +28,12 @@ export const metadata = {
     'marketplace app Nigeria',
     'verified Nigerian sellers',
   ],
-  alternates: { canonical: 'https://marketplace.orizzoncart.com.ng/marketplace' },
+  alternates: { canonical: 'https://orizzoncart.com.ng/marketplace' },
   openGraph: {
     title: 'OrizzonCart Marketplace — Shop Verified Nigerian Stores',
     description:
       'Flash deals daily from verified Nigerian businesses. Secure payments and trackable delivery in one app.',
-    url: 'https://marketplace.orizzoncart.com.ng/marketplace',
+    url: 'https://orizzoncart.com.ng/marketplace',
     siteName: 'OrizzonCart Marketplace',
     type: 'website',
     images: [{ url: '/marketplace-og.jpg', width: 1200, height: 630, alt: 'OrizzonCart Marketplace' }],
@@ -95,6 +97,22 @@ function productUrl(_storeSlug: string | undefined, slug: string) {
   return '/marketplace/p/' + encodeURIComponent(slug);
 }
 
+function productImageUrls(images: unknown): string[] {
+  if (!Array.isArray(images)) return [];
+
+  const urls = images
+    .map((image: any) =>
+      typeof image === 'string' ? image : image?.url || image?.src
+    )
+    .filter(
+      (value: unknown): value is string =>
+        typeof value === 'string' && /^https?:\/\//i.test(value.trim())
+    )
+    .map((value) => value.trim());
+
+  return [...new Set(urls)];
+}
+
 function categoryChipHref(cat: string) {
   return '/marketplace/categories?cat=' + encodeURIComponent(cat);
 }
@@ -115,7 +133,8 @@ export default async function MarketplacePage() {
     .eq('is_on_marketplace', true)
     .eq('payment_receiving_status', 'ACTIVE')
     .eq('is_verified', true)
-    .eq('is_active', true);
+    .eq('is_active', true)
+    .eq('merchant_type', 'physical');
 
   const affinityIds = parseAffinityCookie(cookieStore.get('mkt_affinity')?.value);
 
@@ -131,6 +150,7 @@ export default async function MarketplacePage() {
         )
         .in('merchant_id', merchantIds)
         .eq('is_active', true)
+        .eq('is_digital', false)
         .order('created_at', { ascending: false })
         .limit(60)
     : { data: [] as any[] };
@@ -202,7 +222,7 @@ export default async function MarketplacePage() {
       {
         '@type': 'WebSite',
         name: 'OrizzonCart Marketplace',
-        url: 'https://marketplace.orizzoncart.com.ng/marketplace',
+        url: `${MAIN_URL}/marketplace`,
         potentialAction: {
           '@type': 'SearchAction',
           target: 'https://orizzoncart.com.ng/marketplace/categories?q={search_term_string}',
@@ -218,12 +238,12 @@ export default async function MarketplacePage() {
             item: {
               '@type': 'Product',
               name: p.name,
-              image: (p.images && p.images[0] && p.images[0].url) || undefined,
+              image: productImageUrls(p.images),
               offers: {
                 '@type': 'Offer',
                 price: Number(p.price),
                 priceCurrency: p.currency_code || 'NGN',
-                url: productUrl(p.merchant && p.merchant.store_slug, p.slug),
+                url: `${MAIN_URL}${productUrl(p.merchant && p.merchant.store_slug, p.slug)}`,
                 availability: 'https://schema.org/InStock',
               },
             },

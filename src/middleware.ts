@@ -31,6 +31,10 @@ export function middleware(req: NextRequest) {
 
     if (pathname === '/' || pathname === '') {
       url.pathname = '/marketplace';
+    } else if (pathname === '/robots.txt' || pathname === '/sitemap.xml') {
+      url.pathname = pathname;
+    } else if (pathname === '/sitemap.txt') {
+      url.pathname = '/sitemap.xml';
     } else if (pathname.startsWith('/merchantprofile/')) {
       const slug = pathname.slice('/merchantprofile/'.length);
       url.pathname = `/marketplace/store/${slug}`;
@@ -46,14 +50,18 @@ export function middleware(req: NextRequest) {
     return NextResponse.redirect(url, 308);
   }
 
-  // Also keep www Marketplace visits on the canonical non-www host.
-  if (
-    hostname === 'www.orizzoncart.com.ng' &&
-    (pathname === '/marketplace' || pathname.startsWith('/marketplace/'))
-  ) {
+  // Keep every www URL on the single canonical non-www main domain.
+  if (hostname === 'www.orizzoncart.com.ng') {
     const url = req.nextUrl.clone();
     url.protocol = 'https:';
     url.hostname = 'orizzoncart.com.ng';
+    return NextResponse.redirect(url, 308);
+  }
+
+  // Retire the old text sitemap URL without leaving a duplicate sitemap.
+  if (hostname === 'orizzoncart.com.ng' && pathname === '/sitemap.txt') {
+    const url = req.nextUrl.clone();
+    url.pathname = '/sitemap.xml';
     return NextResponse.redirect(url, 308);
   }
 

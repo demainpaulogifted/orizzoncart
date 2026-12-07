@@ -1,7 +1,7 @@
 import { createClient } from '@/lib/supabase/admin';
 
 export const MAIN_URL = 'https://orizzoncart.com.ng';
-export const MARKETPLACE_URL = 'https://marketplace.orizzoncart.com.ng';
+export const MARKETPLACE_URL = MAIN_URL;
 
 export const BLOG_ARTICLES = [
   {

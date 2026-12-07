@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 import { insertShuffledFeedAds } from '@/lib/adsense-feed';
@@ -8,6 +9,24 @@ import { THEMES } from '@/lib/themes';
 import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottomNav';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'Shop Product Categories | OrizzonCart Marketplace',
+  description:
+    'Explore products from verified OrizzonCart Marketplace stores across fashion, technology, beauty, food, home and more.',
+  alternates: {
+    canonical: 'https://orizzoncart.com.ng/marketplace/categories',
+  },
+  robots: { index: true, follow: true },
+  openGraph: {
+    title: 'Shop Product Categories | OrizzonCart Marketplace',
+    description:
+      'Discover products from verified stores on OrizzonCart Marketplace.',
+    url: 'https://orizzoncart.com.ng/marketplace/categories',
+    siteName: 'OrizzonCart Marketplace',
+    type: 'website',
+  },
+};
 
 const themeList: any[] = Object.values(THEMES);
 function themeFor(themeId: string | null | undefined) {
@@ -89,7 +108,8 @@ export default async function ShopPage({
     .eq('is_on_marketplace', true)
     .eq('payment_receiving_status', 'ACTIVE')
     .eq('is_verified', true)
-    .eq('is_active', true);
+    .eq('is_active', true)
+    .eq('merchant_type', 'physical');
 
   const ids = (merchants || []).map((m) => m.id);
   const byId = new Map((merchants || []).map((m) => [m.id, m]));
@@ -103,6 +123,7 @@ export default async function ShopPage({
         'id, name, slug, price, compare_at_price, images, category, merchant_id, created_at, description'
       )
       .eq('is_active', true)
+      .eq('is_digital', false)
       .in('merchant_id', ids)
       .order('created_at', { ascending: false })
       .limit(200);
