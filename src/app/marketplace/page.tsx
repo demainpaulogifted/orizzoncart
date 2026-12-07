@@ -129,7 +129,6 @@ export default async function MarketplacePage() {
   const { data: merchants } = await admin
     .from('merchants')
     .select('id, store_slug, store_name, logo_url, theme_id, last_dashboard_at, country_code, currency_code')
-    .eq('country_code', countryCode)
     .eq('is_on_marketplace', true)
     .eq('payment_receiving_status', 'ACTIVE')
     .eq('is_verified', true)
