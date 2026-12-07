@@ -108,7 +108,8 @@ export default async function ShopPage({
     .eq('is_on_marketplace', true)
     .eq('payment_receiving_status', 'ACTIVE')
     .eq('is_verified', true)
-    .eq('is_active', true);
+    .eq('is_active', true)
+    .eq('merchant_type', 'physical');
 
   const ids = (merchants || []).map((m) => m.id);
   const byId = new Map((merchants || []).map((m) => [m.id, m]));
@@ -122,6 +123,7 @@ export default async function ShopPage({
         'id, name, slug, price, compare_at_price, images, category, merchant_id, created_at, description'
       )
       .eq('is_active', true)
+      .eq('is_digital', false)
       .in('merchant_id', ids)
       .order('created_at', { ascending: false })
       .limit(200);

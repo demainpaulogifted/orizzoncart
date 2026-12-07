@@ -133,7 +133,8 @@ export default async function MarketplacePage() {
     .eq('is_on_marketplace', true)
     .eq('payment_receiving_status', 'ACTIVE')
     .eq('is_verified', true)
-    .eq('is_active', true);
+    .eq('is_active', true)
+    .eq('merchant_type', 'physical');
 
   const affinityIds = parseAffinityCookie(cookieStore.get('mkt_affinity')?.value);
 
@@ -149,6 +150,7 @@ export default async function MarketplacePage() {
         )
         .in('merchant_id', merchantIds)
         .eq('is_active', true)
+        .eq('is_digital', false)
         .order('created_at', { ascending: false })
         .limit(60)
     : { data: [] as any[] };
