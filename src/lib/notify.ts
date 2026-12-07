@@ -1213,41 +1213,8 @@ export async function sendMerchantSetupReminders() {
         }
       }
 
-      // Send one email digest when the merchant has unfinished setup steps.
-      let emailSent = false;
-
-      try {
-        const merchantEmail = await getMerchantAccountEmail(merchant.user_id);
-
-        if (merchantEmail) {
-          const stepList = dueSteps
-            .map((step) => `<li>${escapeHTML(step.label)}</li>`)
-            .join('');
-
-          const { error: emailError } = await getResend().emails.send({
-            from: FROM_EMAIL,
-            to: merchantEmail,
-            subject: `Complete your ${merchant.store_name || 'OrizzonCart'} store setup`,
-            html: `
-              <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#222;line-height:1.6">
-                <h2>Complete your store setup</h2>
-                <p>You still have these steps to complete:</p>
-                <ul>${stepList}</ul>
-                <p><a href="${APP_URL}/dashboard">Continue setup</a></p>
-                <p>The OrizzonCart Team</p>
-              </div>
-            `,
-          });
-
-          if (emailError) throw emailError;
-          emailSent = true;
-        }
-      } catch (cause) {
-        console.error('Merchant setup reminder email failed:', cause);
-      }
-
-      // Record delivery if either email or push succeeded.
-      if (pushSent || emailSent) {
+      // Setup reminders are push-only. Never email unfinished setup reminders.
+      if (pushSent) {
         const sentAt = new Date().toISOString();
 
         const { error: saveError } = await admin
