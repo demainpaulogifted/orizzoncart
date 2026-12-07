@@ -482,10 +482,10 @@ export default function OrizzonCartJourneyPage() {
                 Marketplace
               </h2>
               <ul className="space-y-3 text-sm text-purple-200/80">
-                <li><a href="https://marketplace.orizzoncart.com.ng/marketplace" className="hover:text-white">Browse products</a></li>
-                <li><a href="https://marketplace.orizzoncart.com.ng/marketplace/categories" className="hover:text-white">Shop categories</a></li>
-                <li><a href="https://marketplace.orizzoncart.com.ng/marketplace/stores" className="hover:text-white">Explore stores</a></li>
-                <li><a href="https://marketplace.orizzoncart.com.ng/marketplace/return-policy" className="hover:text-white">Returns and refunds</a></li>
+                <li><a href="https://orizzoncart.com.ng/marketplace" className="hover:text-white">Browse products</a></li>
+                <li><a href="https://orizzoncart.com.ng/marketplace/categories" className="hover:text-white">Shop categories</a></li>
+                <li><a href="https://orizzoncart.com.ng/marketplace/stores" className="hover:text-white">Explore stores</a></li>
+                <li><a href="https://orizzoncart.com.ng/marketplace/return-policy" className="hover:text-white">Returns and refunds</a></li>
               </ul>
             </div>
 

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import Link from 'next/link';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
@@ -8,6 +9,66 @@ import { insertShuffledFeedAds } from '@/lib/adsense-feed';
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 
 export const dynamic = 'force-dynamic';
+
+const MAIN_URL = 'https://orizzoncart.com.ng';
+
+type StoreMetadataProps = {
+  params: Promise<{ store_slug: string }>;
+};
+
+export async function generateMetadata({
+  params,
+}: StoreMetadataProps): Promise<Metadata> {
+  const { store_slug } = await params;
+  const admin = createAdminClient();
+
+  const { data: merchant } = await admin
+    .from('merchants')
+    .select('store_name, store_slug, business_about, logo_url, is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type')
+    .eq('store_slug', store_slug)
+    .maybeSingle();
+
+  const indexable = Boolean(
+    merchant &&
+    merchant.is_active &&
+    merchant.merchant_type === 'physical' &&
+    merchant.is_verified &&
+    merchant.is_on_marketplace &&
+    merchant.payment_receiving_status === 'ACTIVE'
+  );
+
+  const title = merchant?.store_name
+    ? `${merchant.store_name} | OrizzonCart Marketplace`
+    : 'Marketplace Store | OrizzonCart';
+
+  const description = String(
+    merchant?.business_about ||
+    `Discover products from ${merchant?.store_name || 'this store'} on OrizzonCart Marketplace.`
+  )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+
+  const pageUrl =
+    `${MAIN_URL}/marketplace/store/${encodeURIComponent(store_slug)}`;
+
+  return {
+    title,
+    description,
+    alternates: { canonical: pageUrl },
+    robots: { index: indexable, follow: true },
+    openGraph: {
+      title,
+      description,
+      url: pageUrl,
+      siteName: 'OrizzonCart Marketplace',
+      type: 'website',
+      ...(merchant?.logo_url
+        ? { images: [{ url: merchant.logo_url, alt: title }] }
+        : {}),
+    },
+  };
+}
 
 export default async function SellerProfilePage({
 params,
@@ -33,7 +94,11 @@ Seller not found.
 }
 
 const eligible =
-m.is_verified && m.payment_receiving_status === 'ACTIVE' && m.is_on_marketplace;
+  m.is_active &&
+  m.merchant_type === 'physical' &&
+  m.is_verified &&
+  m.payment_receiving_status === 'ACTIVE' &&
+  m.is_on_marketplace;
 
 const { data: reviewRows } = await admin
 .from('store_reviews')
@@ -53,6 +118,7 @@ const { data } = await admin
 .select('id, name, slug, price, images')
 .eq('merchant_id', m.id)
 .eq('is_active', true)
+.eq('is_digital', false)
 .order('created_at', { ascending: false })
 .limit(24);
 products = data || [];

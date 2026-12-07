@@ -582,7 +582,7 @@ export default function HowToFindCustomersOnlineNigeria() {
                     Get started with OrizzonCart →
                   </Link>
                   <a
-                    href="https://marketplace.orizzoncart.com.ng/marketplace"
+                    href="https://orizzoncart.com.ng/marketplace"
                     className="rounded-xl border border-white/30 px-6 py-3.5 text-sm font-bold text-white transition hover:bg-white/10"
                   >
                     Explore the marketplace

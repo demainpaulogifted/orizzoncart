@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import Link from 'next/link';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
@@ -5,6 +6,16 @@ import { ProductCardAddButton } from '@/components/marketplace/ProductCardAddBut
 import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottomNav';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'Flash Deals | OrizzonCart Marketplace',
+  description:
+    'Discover limited-time discounts and active deals from verified stores on OrizzonCart Marketplace.',
+  alternates: {
+    canonical: 'https://orizzoncart.com.ng/marketplace/flash-deals',
+  },
+  robots: { index: true, follow: true },
+};
 
 export default async function FlashDealsPage() {
   const countryCode = await getMarketplaceCountryCode();

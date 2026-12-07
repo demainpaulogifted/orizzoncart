@@ -5,10 +5,7 @@ import { getStoreUrl } from '@/lib/store-url';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-const MARKETPLACE_URL = (
-  process.env.NEXT_PUBLIC_MARKETPLACE_URL ||
-  'https://marketplace.orizzoncart.com.ng'
-).replace(/\/$/, '');
+const MARKETPLACE_URL = 'https://orizzoncart.com.ng';
 
 const PAGE_SIZE = 1000;
 const MERCHANT_BATCH_SIZE = 100;

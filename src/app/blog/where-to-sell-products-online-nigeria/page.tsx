@@ -629,7 +629,7 @@ export default function WhereToSellProductsGuide() {
               and share a dedicated store link. Eligible stores and
               products can also be discovered through{' '}
               <Link
-                href="https://marketplace.orizzoncart.com.ng/marketplace"
+                href="https://orizzoncart.com.ng/marketplace"
                 className="font-bold text-violet-700 underline decoration-violet-300 underline-offset-4 hover:text-violet-900"
               >
                 OrizzonCart Marketplace
@@ -669,7 +669,7 @@ export default function WhereToSellProductsGuide() {
                   </Link>
 
                   <Link
-                    href="https://marketplace.orizzoncart.com.ng/marketplace"
+                    href="https://orizzoncart.com.ng/marketplace"
                     className="rounded-xl border border-white/30 px-6 py-3 font-bold text-white hover:bg-white/10"
                   >
                     Explore the marketplace

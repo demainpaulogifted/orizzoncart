@@ -8,9 +8,7 @@ import { MarketplaceAppExperience } from '@/components/marketplace/MarketplaceAp
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from '@vercel/analytics/next';
 
-const SITE_URL = (
-  process.env.NEXT_PUBLIC_APP_URL || 'https://www.orizzoncart.com.ng'
-).replace(/\/$/, '');
+const SITE_URL = 'https://orizzoncart.com.ng';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -183,13 +181,13 @@ export default async function RootLayout({
               rel="alternate"
               type="application/rss+xml"
               title={isMarketplace ? "OrizzonCart Marketplace RSS Feed" : "OrizzonCart Blog RSS Feed"}
-              href="https://orizzoncart.com.ng/rss.xml"
+              href={isMarketplace ? `${SITE_URL}/marketplace/rss.xml` : `${SITE_URL}/rss.xml`}
             />
             <link
               rel="alternate"
               type="application/atom+xml"
               title={isMarketplace ? "OrizzonCart Marketplace Atom Feed" : "OrizzonCart Blog Atom Feed"}
-              href="https://orizzoncart.com.ng/atom.xml"
+              href={isMarketplace ? `${SITE_URL}/marketplace/atom.xml` : `${SITE_URL}/atom.xml`}
             />
           </>
         )}
