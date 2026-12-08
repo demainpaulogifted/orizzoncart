@@ -1013,7 +1013,8 @@ export async function sendMerchantSetupReminders() {
 
   const admin = createAdminClient();
   const now = Date.now();
-  const activationDelayMs = 24 * 60 * 60 * 1000;
+  // First reminder is due one hour after store creation; repeat every 24 hours.
+  const initialDelayMs = 60 * 60 * 1000;
   const repeatDelayMs = 24 * 60 * 60 * 1000;
 
   const { data: merchants, error: merchantsError } = await admin
@@ -1026,18 +1027,17 @@ export async function sendMerchantSetupReminders() {
   if (merchantsError) throw merchantsError;
 
   let remindersSent = 0;
+  let merchantsWithoutPushSubscription = 0;
 
   for (const merchant of merchants || []) {
     try {
-      // Setup reminders begin 24 hours after activation payment,
-      // never 24 hours after account creation.
-      if (!merchant.payment_activated_at) continue;
-
-      const activatedAt = new Date(merchant.payment_activated_at).getTime();
+      // Reminders apply to every active merchant, including stores
+      // that have not paid activation. Start from registration.
+      const createdAt = new Date(merchant.created_at).getTime();
 
       if (
-        !Number.isFinite(activatedAt) ||
-        now - activatedAt < activationDelayMs
+        !Number.isFinite(createdAt) ||
+        now - createdAt < initialDelayMs
       ) {
         continue;
       }
@@ -1167,6 +1167,11 @@ export async function sendMerchantSetupReminders() {
 
       let pushSent = false;
 
+      if (!subscriptions?.length) {
+        merchantsWithoutPushSubscription++;
+        continue;
+      }
+
       if (
         settings?.vapid_public &&
         secrets?.vapid_private &&
@@ -1244,5 +1249,6 @@ export async function sendMerchantSetupReminders() {
     enabled: true,
     merchantsChecked: merchants?.length || 0,
     remindersSent,
+    merchantsWithoutPushSubscription,
   };
 }
