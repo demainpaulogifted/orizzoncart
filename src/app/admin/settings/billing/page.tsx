@@ -16,7 +16,7 @@ type ActivationFee = {
   country_code: string;
   country_name: string;
   currency_code: string;
-  gateway: 'paystack' | 'paypal';
+  gateway: 'flutterwave' | 'paystack' | 'paypal';
   amount: number | null;
   is_enabled: boolean;
 };
@@ -322,7 +322,11 @@ export default function AdminBillingSettings() {
                     </h3>
                     <p className="text-xs text-gray-500 mt-1">
                       {fee.country_code} · {fee.currency_code} ·{' '}
-                      {fee.gateway === 'paystack' ? 'Paystack' : 'PayPal'}
+                      {fee.gateway === 'flutterwave'
+                        ? 'Flutterwave'
+                        : fee.gateway === 'paystack'
+                          ? 'Paystack'
+                          : 'PayPal'}
                     </p>
                   </div>
 

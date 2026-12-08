@@ -7,16 +7,16 @@ export const dynamic = 'force-dynamic';
 
 const COUNTRY_CONFIG = [
   { country_code: 'NG', country_name: 'Nigeria', currency_code: 'NGN', gateway: 'paystack' },
-  { country_code: 'ZA', country_name: 'South Africa', currency_code: 'ZAR', gateway: 'paystack' },
-  { country_code: 'EG', country_name: 'Egypt', currency_code: 'EGP', gateway: 'paystack' },
-  { country_code: 'KE', country_name: 'Kenya', currency_code: 'KES', gateway: 'paystack' },
-  { country_code: 'MA', country_name: 'Morocco', currency_code: 'MAD', gateway: 'paystack' },
-  { country_code: 'US', country_name: 'United States', currency_code: 'USD', gateway: 'paypal' },
-  { country_code: 'GB', country_name: 'United Kingdom', currency_code: 'USD', gateway: 'paypal' },
-  { country_code: 'CA', country_name: 'Canada', currency_code: 'USD', gateway: 'paypal' },
-  { country_code: 'MX', country_name: 'Mexico', currency_code: 'USD', gateway: 'paypal' },
-  { country_code: 'HT', country_name: 'Haiti', currency_code: 'USD', gateway: 'paypal' },
-  { country_code: 'OTHER', country_name: 'International Showcase', currency_code: 'USD', gateway: 'paypal' },
+  { country_code: 'ZA', country_name: 'South Africa', currency_code: 'ZAR', gateway: 'flutterwave' },
+  { country_code: 'EG', country_name: 'Egypt', currency_code: 'EGP', gateway: 'flutterwave' },
+  { country_code: 'KE', country_name: 'Kenya', currency_code: 'KES', gateway: 'flutterwave' },
+  { country_code: 'MA', country_name: 'Morocco', currency_code: 'MAD', gateway: 'flutterwave' },
+  { country_code: 'US', country_name: 'United States', currency_code: 'USD', gateway: 'flutterwave' },
+  { country_code: 'GB', country_name: 'United Kingdom', currency_code: 'USD', gateway: 'flutterwave' },
+  { country_code: 'CA', country_name: 'Canada', currency_code: 'USD', gateway: 'flutterwave' },
+  { country_code: 'MX', country_name: 'Mexico', currency_code: 'USD', gateway: 'flutterwave' },
+  { country_code: 'HT', country_name: 'Haiti', currency_code: 'USD', gateway: 'flutterwave' },
+  { country_code: 'OTHER', country_name: 'International Showcase', currency_code: 'USD', gateway: 'flutterwave' },
 ] as const;
 
 async function authorize() {
