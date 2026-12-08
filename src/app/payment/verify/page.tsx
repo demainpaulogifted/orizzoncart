@@ -7,6 +7,12 @@ import Link from 'next/link';
 import { formatDate } from '@/lib/utils';
 import { formatCurrency as formatLocalCurrency } from '@/lib/format-currency';
 
+function getVerificationUrl(reference: string, transactionId: string | null) {
+  const query = new URLSearchParams({ reference });
+  if (transactionId) query.set('transaction_id', transactionId);
+  return `/api/payments/platform/verify?${query.toString()}`;
+}
+
 const TYPE_LABELS: Record<string, string> = {
   payment_activation: 'Store Activation Fee',
   theme_purchase: 'Premium Theme Purchase',
@@ -16,6 +22,7 @@ const TYPE_LABELS: Record<string, string> = {
 function VerifyContent() {
   const params = useSearchParams();
   const reference = params.get('reference');
+  const transactionId = params.get('transaction_id');
   const paymentError = params.get('payment_error');
 
   const [state, setState] = useState<'loading' | 'paid' | 'pending' | 'error'>(
@@ -37,7 +44,7 @@ function VerifyContent() {
 
     try {
       const res = await fetch(
-        `/api/payments/platform/verify?reference=${encodeURIComponent(reference)}`,
+        getVerificationUrl(reference, transactionId),
         { cache: 'no-store' }
       );
 
@@ -60,7 +67,7 @@ function VerifyContent() {
     } finally {
       setChecking(false);
     }
-  }, [reference, checking]);
+  }, [reference, transactionId, checking]);
 
   useEffect(() => {
     if (!reference) {
@@ -76,7 +83,7 @@ function VerifyContent() {
 
       try {
         const res = await fetch(
-          `/api/payments/platform/verify?reference=${encodeURIComponent(reference)}`,
+          getVerificationUrl(reference, transactionId),
           { cache: 'no-store' }
         );
 
@@ -118,7 +125,7 @@ function VerifyContent() {
       active = false;
       clearInterval(interval);
     };
-  }, [reference]);
+  }, [reference, transactionId]);
 
   const currencyCode = String(
     tx?.currency_code || tx?.currency || 'NGN'
@@ -131,11 +138,13 @@ function VerifyContent() {
   ).toLowerCase();
 
   const gatewayLabel =
-    gateway === 'paypal'
-      ? 'PayPal'
-      : gateway === 'stripe'
-        ? 'Stripe'
-        : 'Paystack';
+    gateway === 'flutterwave'
+      ? 'Flutterwave'
+      : gateway === 'paypal'
+        ? 'PayPal'
+        : gateway === 'stripe'
+          ? 'Stripe'
+          : 'Paystack';
 
   const nextLink =
     tx?.transaction_type === 'theme_purchase'

@@ -277,6 +277,104 @@ export async function POST(request: NextRequest) {
     const reference = createReference();
     const appUrl = getAppUrl();
 
+    // Platform activation fees use OrizzonCart's Flutterwave account.
+    // Theme and maintenance payments retain their existing payment flow.
+    if (gateway === 'flutterwave' && type === 'payment_activation') {
+      const secret = process.env.PLATFORM_FLUTTERWAVE_SECRET_KEY;
+
+      if (!secret) {
+        return NextResponse.json(
+          { error: 'Platform Flutterwave credentials are not configured.' },
+          { status: 503 }
+        );
+      }
+
+      const { data: tx, error: txError } = await admin
+        .from('platform_transactions')
+        .insert({
+          merchant_id: merchant.id,
+          transaction_type: type,
+          amount,
+          currency,
+          status: 'pending',
+          payment_reference: reference,
+          metadata,
+        })
+        .select()
+        .single();
+
+      if (txError) throw txError;
+
+      const redirectUrl = new URL('/payment/verify', appUrl);
+      redirectUrl.searchParams.set('reference', reference);
+
+      const customerName = String(
+        user.user_metadata?.full_name ||
+        user.user_metadata?.name ||
+        merchant.business_name ||
+        merchant.store_name ||
+        'OrizzonCart Merchant'
+      );
+
+      const flutterwaveResponse = await fetch(
+        'https://api.flutterwave.com/v3/payments',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${secret}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            tx_ref: reference,
+            amount,
+            currency,
+            redirect_url: redirectUrl.toString(),
+            customer: {
+              email: user.email,
+              name: customerName,
+            },
+            customizations: {
+              title: 'OrizzonCart Store Activation',
+              description: `Store activation fee for ${metadata.activation_country_name || 'your registered country'}`,
+            },
+            meta: {
+              ...metadata,
+              transaction_id: tx.id,
+            },
+          }),
+          cache: 'no-store',
+        }
+      );
+
+      const flutterwaveData = await flutterwaveResponse.json().catch(() => ({}));
+
+      if (
+        !flutterwaveResponse.ok ||
+        flutterwaveData.status !== 'success' ||
+        typeof flutterwaveData.data?.link !== 'string' ||
+        !flutterwaveData.data.link.startsWith('https://')
+      ) {
+        await admin
+          .from('platform_transactions')
+          .update({ status: 'failed' })
+          .eq('id', tx.id)
+          .eq('status', 'pending');
+
+        console.error('Flutterwave activation checkout error:', flutterwaveData);
+        throw new Error(
+          flutterwaveData.message ||
+          'Flutterwave could not initialize the activation payment. Please try again.'
+        );
+      }
+
+      return NextResponse.json({
+        payment_url: flutterwaveData.data.link,
+        authorization_url: flutterwaveData.data.link,
+        reference,
+        gateway: 'flutterwave',
+      });
+    }
+
     // PayPal activation payment.
     if (gateway === 'paypal' && type === 'payment_activation') {
       if (currency !== 'USD') {

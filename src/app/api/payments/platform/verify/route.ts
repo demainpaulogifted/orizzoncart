@@ -50,6 +50,113 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    if (tx.status !== 'paid' && activationGateway === 'flutterwave') {
+      const transactionId = request.nextUrl.searchParams.get('transaction_id');
+      const secret = process.env.PLATFORM_FLUTTERWAVE_SECRET_KEY;
+
+      if (!secret) {
+        return NextResponse.json(
+          { error: 'Platform Flutterwave credentials are not configured.' },
+          { status: 503 }
+        );
+      }
+
+      if (!transactionId || !/^\d+$/.test(transactionId)) {
+        return NextResponse.json({
+          transaction: tx,
+          awaiting_confirmation: true,
+          message: 'Waiting for Flutterwave transaction confirmation.',
+        });
+      }
+
+      const flutterwaveResponse = await fetch(
+        `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(transactionId)}/verify`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${secret}` },
+          cache: 'no-store',
+        }
+      );
+
+      const flutterwaveResult = await flutterwaveResponse.json().catch(() => ({}));
+      const paidTransaction = flutterwaveResult.data;
+
+      if (
+        !flutterwaveResponse.ok ||
+        flutterwaveResult.status !== 'success' ||
+        paidTransaction?.status !== 'successful'
+      ) {
+        return NextResponse.json({
+          transaction: tx,
+          awaiting_confirmation: true,
+          message: 'Flutterwave has not confirmed this payment yet.',
+        });
+      }
+
+      const expectedCurrency = String(tx.currency || '').toUpperCase();
+      const receivedCurrency = String(paidTransaction.currency || '').toUpperCase();
+      const expectedAmount = Number(tx.amount);
+      const receivedAmount = Number(paidTransaction.amount);
+
+      if (
+        String(paidTransaction.tx_ref || '') !== reference ||
+        String(paidTransaction.id || '') !== transactionId ||
+        receivedCurrency !== expectedCurrency ||
+        !Number.isFinite(expectedAmount) ||
+        !Number.isFinite(receivedAmount) ||
+        receivedAmount + 0.00001 < expectedAmount
+      ) {
+        console.error('Flutterwave platform activation verification mismatch:', {
+          reference,
+          expectedCurrency,
+          receivedCurrency,
+          expectedAmount,
+          receivedAmount,
+          transactionId,
+        });
+
+        return NextResponse.json(
+          { error: 'Flutterwave payment details could not be verified.' },
+          { status: 400 }
+        );
+      }
+
+      const { error: updateError } = await admin
+        .from('platform_transactions')
+        .update({
+          status: 'paid',
+          metadata: {
+            ...(tx.metadata || {}),
+            flutterwave_transaction_id: transactionId,
+          },
+        })
+        .eq('id', tx.id)
+        .eq('status', 'pending');
+
+      if (updateError) throw updateError;
+
+      const { data: confirmedTx, error: confirmedTxError } = await admin
+        .from('platform_transactions')
+        .select('status')
+        .eq('id', tx.id)
+        .single();
+
+      if (confirmedTxError) throw confirmedTxError;
+
+      if (confirmedTx.status !== 'paid') {
+        return NextResponse.json(
+          { error: 'Flutterwave confirmed payment, but the transaction record is not yet marked paid.' },
+          { status: 409 }
+        );
+      }
+
+      tx.status = 'paid';
+      tx.metadata = {
+        ...(tx.metadata || {}),
+        flutterwave_transaction_id: transactionId,
+      };
+    }
+
     if (tx.status !== 'paid') {
       const { data: keys, error: keysError } = await admin
         .from('platform_payment_keys')
