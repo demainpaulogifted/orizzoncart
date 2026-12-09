@@ -1,137 +1,213 @@
 import { NextResponse } from 'next/server';
-import crypto from 'crypto';
 import { createClient } from '@/lib/supabase/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { getActiveMerchant } from '@/lib/active-merchant';
 
-const CJ_BASE = 'https://api.cjdropshipping.com';
+const CJ_API = 'https://developers.cjdropshipping.com/api2.0/v1';
 
-async function probe(name: string, url: string, init: RequestInit) {
-  try {
-    const res = await fetch(url, { ...init, cache: 'no-store' });
-    const text = await res.text();
-    let data: any = null;
-    try { data = JSON.parse(text); } catch {}
-    return { name, status: res.status, data, text };
-  } catch (e: any) {
-    return { name, status: 0, data: null, text: String(e.message) };
+async function obtainAccessToken(connection: any, admin: any) {
+  let accessToken = connection.access_token || '';
+  let refreshToken = connection.refresh_token || '';
+  const expiresAt = connection.token_expires_at
+    ? Date.parse(connection.token_expires_at)
+    : 0;
+
+  if (accessToken && Number.isFinite(expiresAt) && expiresAt > Date.now() + 5 * 60_000) {
+    return { accessToken, error: null as string | null };
   }
-}
 
-function H(token: string, extra: Record<string, string> = {}) {
-  return { 'CJ-Access-Token': token, Authorization: `Bearer ${token}`, ...extra };
-}
-
-function extractList(data: any): any[] {
-  if (!data) return [];
-  const d = data.data ?? data.result ?? data;
-  return d?.products || d?.list || d?.items || (Array.isArray(d) ? d : []);
-}
-
-function normalizeProduct(p: any) {
-  const imgs = p.imageList || p.images || (p.mainImage ? [p.mainImage] : []) || [];
-  return {
-    supplier_product_id: p.productId || p.product_id || p.id,
-    title: p.productNameEn || p.productName || p.title || p.name || 'Untitled',
-    description: p.productDescEn || p.productDesc || p.description || '',
-    images: (imgs as any[]).map((i) =>
-      typeof i === 'string' ? { url: i } : { url: i.imageUrl || i.url || i.bigImageUrl }
-    ),
-    cost: Number(p.price ?? p.salePrice ?? p.cost ?? 0),
-    shipping_cost: Number(p.shippingCost ?? p.logisticsPrice ?? p.shippingFee ?? 0),
-    category: p.categoryNameEn || p.categoryName || p.category || 'General',
+  const authenticate = async (url: string, payload: object) => {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        cache: 'no-store',
+      });
+      const data = await response.json().catch(() => ({}));
+      return { response, data };
+    } catch {
+      return { response: null, data: {} };
+    }
   };
+
+  let result = refreshToken
+    ? await authenticate(`${CJ_API}/authentication/refreshAccessToken`, { refreshToken })
+    : await authenticate(`${CJ_API}/authentication/getAccessToken`, { apiKey: connection.api_key });
+
+  if ((!result.response?.ok || result.data.code !== 200 || !result.data.data?.accessToken) && refreshToken) {
+    result = await authenticate(`${CJ_API}/authentication/getAccessToken`, {
+      apiKey: connection.api_key,
+    });
+  }
+
+  if (!result.response?.ok || result.data.code !== 200 || !result.data.data?.accessToken) {
+    return {
+      accessToken: '',
+      error: result.data.message || 'CJ authentication failed. Reconnect your CJ account.',
+    };
+  }
+
+  accessToken = result.data.data.accessToken;
+  refreshToken = result.data.data.refreshToken || refreshToken;
+
+  const { error } = await admin
+    .from('dropshipping_connections')
+    .update({
+      access_token: accessToken,
+      refresh_token: refreshToken || null,
+      token_expires_at: result.data.data.accessTokenExpiryDate || null,
+      last_verified_at: new Date().toISOString(),
+    })
+    .eq('id', connection.id);
+
+  if (error) {
+    return { accessToken: '', error: 'CJ token refreshed, but OrizzonCart could not save it. Check the connection database migration.' };
+  }
+
+  return { accessToken, error: null as string | null };
 }
 
-function mcpInit(token: string): RequestInit {
-  return {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...H(token) },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-  };
-}
+function normalizeProduct(product: any) {
+  const rawImages = [
+    product.bigImage,
+    ...(Array.isArray(product.imageList) ? product.imageList : []),
+    ...(Array.isArray(product.images) ? product.images : []),
+  ].filter(Boolean);
 
-function legacyInit(apiKey: string, apiSecret: string, keyword: string): RequestInit {
-  const params: Record<string, string> = {
-    method: 'cjdropshipping.product.search',
-    app_key: apiKey,
-    timestamp: Math.floor(Date.now() / 1000).toString(),
-    keyword,
-    page: '1',
-    page_size: '20',
-  };
-  const sorted = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join('&');
-  params.sign = crypto.createHash('md5').update(sorted + apiSecret).digest('hex');
+  const images = [...new Set(rawImages.map((image: any) =>
+    typeof image === 'string' ? image : image.imageUrl || image.url || image.bigImage
+  ).filter((url: unknown): url is string =>
+    typeof url === 'string' && /^https?:\/\//i.test(url)
+  ))];
+
+  const videos = Array.isArray(product.videoList)
+    ? product.videoList.map((video: any) =>
+        typeof video === 'string' ? video : video.videoUrl || video.url
+      ).filter((url: unknown): url is string =>
+        typeof url === 'string' && /^https?:\/\//i.test(url)
+      )
+    : [];
+
+  const cost = Number(product.nowPrice ?? product.discountPrice ?? product.sellPrice ?? 0);
+
   return {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(params),
+    supplier_product_id: String(product.id || product.productId || product.sku || ''),
+    title: product.nameEn || product.productNameEn || product.name || 'Untitled CJ product',
+    description: product.description || product.productDescEn || '',
+    images: images.map((url) => ({ url })),
+    videos,
+    cost: Number.isFinite(cost) ? cost : 0,
+    shipping_cost: 0,
+    category: product.categoryName || product.categoryNameEn || 'General',
+    sku: product.sku || '',
+    spu: product.spu || '',
+    inStock: Number(product.stock ?? product.inventory ?? 0) > 0,
+    raw: product,
   };
 }
 
 export async function POST(request: Request) {
-  const body = await request.json();
-  const { supplier, keyword } = body;
+  let body: any;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'A valid JSON request body is required.' }, { status: 400 });
+  }
+
+  const supplier = typeof body?.supplier === 'string' ? body.supplier : '';
+  const keyword = typeof body?.keyword === 'string' ? body.keyword.trim() : '';
+  const page = Math.max(1, Math.min(1000, Number.parseInt(String(body?.page ?? '1'), 10) || 1));
+  const size = Math.max(1, Math.min(100, Number.parseInt(String(body?.size ?? '20'), 10) || 20));
+  const countryCode = typeof body?.countryCode === 'string'
+    ? body.countryCode.trim().toUpperCase()
+    : '';
 
   if (!supplier || !keyword) {
-    return NextResponse.json({ error: 'Supplier and keyword required' }, { status: 400 });
+    return NextResponse.json({ error: 'Supplier and keyword are required.' }, { status: 400 });
+  }
+  if (supplier !== 'cj') {
+    return NextResponse.json({ error: 'This supplier is not supported by this search route yet.' }, { status: 400 });
   }
 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: 'Not logged in' }, { status: 401 });
+  if (!user) return NextResponse.json({ error: 'Not logged in.' }, { status: 401 });
 
   const merchant = await getActiveMerchant(user.id);
-  if (!merchant) return NextResponse.json({ error: 'No store' }, { status: 404 });
+  if (!merchant) return NextResponse.json({ error: 'No active store was found.' }, { status: 404 });
 
   const admin = createAdminClient();
-  const { data: connection } = await admin
+  const { data: connection, error: connectionError } = await admin
     .from('dropshipping_connections')
-    .select('*')
+    .select('id, api_key, access_token, refresh_token, token_expires_at, status')
     .eq('merchant_id', merchant.id)
-    .eq('supplier', supplier)
+    .eq('supplier', 'cj')
     .eq('status', 'connected')
     .maybeSingle();
 
-  if (!connection) return NextResponse.json({ error: `Not connected to ${supplier}` }, { status: 400 });
-  if (supplier !== 'cj') return NextResponse.json({ error: 'Supplier not supported yet' }, { status: 400 });
-
-  const token: string = connection.api_key;
-  const secret: string = connection.api_secret || '';
-  const kw = encodeURIComponent(keyword);
-
-  const candidates: [string, string, RequestInit][] = [
-    // MCP discovery — CJ lists its own tools if alive
-    ['mcp', `${CJ_BASE}/mcp`, mcpInit(token)],
-    ['mcp-sse', `${CJ_BASE}/api2/v2/mcp`, mcpInit(token)],
-    // More REST path shapes
-    ['v2-search', `${CJ_BASE}/api2/v2/product/search?keyword=${kw}&page=1&limit=20`, { headers: H(token) }],
-    ['v2-list', `${CJ_BASE}/api2/v2/product/list?keyword=${kw}&page=1&limit=20`, { headers: H(token) }],
-    ['v2-products', `${CJ_BASE}/api2/v2/products?keyword=${kw}&page=1&limit=20`, { headers: H(token) }],
-    ['api-productList', `${CJ_BASE}/api/product/productList?keyword=${kw}&page=1&limit=20`, { headers: H(token) }],
-    ['openapi', `${CJ_BASE}/openapi/product/productList?keyword=${kw}&page=1&limit=20`, { headers: H(token) }],
-    ['legacy-signed', `${CJ_BASE}/api/router.do`, legacyInit(token, secret, keyword)],
-  ];
-
-  const results: string[] = [];
-  for (const [name, url, init] of candidates) {
-    const r = await probe(name, url, init);
-
-    // 🎯 MCP alive? CJ just told us its exact tool names
-    const tools = r.data?.result?.tools;
-    if (Array.isArray(tools) && tools.length) {
-      return NextResponse.json(
-        { error: `MCP ALIVE! tools: ${tools.map((t: any) => t.name).join(', ')}` },
-        { status: 500 }
-      );
-    }
-
-    const list = extractList(r.data);
-    if (list.length) {
-      return NextResponse.json({ products: list.map(normalizeProduct), source: name });
-    }
-    results.push(`${name}→${r.status}:${r.text.replace(/\s+/g, ' ').slice(0, 60)}`);
+  if (connectionError) {
+    return NextResponse.json({ error: 'Could not load the CJ connection.' }, { status: 500 });
+  }
+  if (!connection?.api_key) {
+    return NextResponse.json({
+      error: 'CJ is not connected to this OrizzonCart store. Connect CJ in your store dashboard.',
+    }, { status: 400 });
   }
 
-  return NextResponse.json({ error: `CJ probe report: ${results.join(' | ')}` }, { status: 500 });
+  const token = await obtainAccessToken(connection, admin);
+  if (token.error || !token.accessToken) {
+    return NextResponse.json({ error: token.error || 'CJ authentication failed.' }, { status: 502 });
+  }
+
+  const params = new URLSearchParams({
+    page: String(page),
+    size: String(size),
+    keyWord: keyword,
+    features: 'enable_description,enable_category,enable_video',
+  });
+  if (countryCode) params.set('countryCode', countryCode);
+
+  let response: Response;
+  try {
+    response = await fetch(`${CJ_API}/product/listV2?${params.toString()}`, {
+      headers: {
+        'CJ-Access-Token': token.accessToken,
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+    });
+  } catch {
+    return NextResponse.json({ error: 'Could not reach CJ product search. Try again.' }, { status: 502 });
+  }
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.code !== 200) {
+    return NextResponse.json(
+      { error: payload.message || `CJ product search failed (HTTP ${response.status}).` },
+      { status: response.status >= 400 && response.status < 500 ? response.status : 502 },
+    );
+  }
+
+  const content = payload.data?.content;
+  const productList = Array.isArray(content)
+    ? content.flatMap((group: any) =>
+        Array.isArray(group?.productList) ? group.productList : []
+      )
+    : Array.isArray(payload.data?.productList)
+      ? payload.data.productList
+      : [];
+
+  const products = productList
+    .map(normalizeProduct)
+    .filter((product: any) => product.supplier_product_id && product.title);
+
+  return NextResponse.json({
+    products,
+    source: 'cj-api-v2',
+    page,
+    size,
+    total: Number(payload.data?.total ?? payload.data?.totalCount ?? products.length),
+    hasMore: products.length === size,
+  });
 }
