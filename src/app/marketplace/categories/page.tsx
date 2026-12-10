@@ -104,7 +104,8 @@ export default async function ShopPage({
   const admin = createAdminClient();
   const { data: merchants } = await admin
     .from('merchants')
-    .select('id, store_slug, store_name, theme_id, last_dashboard_at')
+    .select('id, store_slug, store_name, theme_id, last_dashboard_at, country_code')
+    .eq('country_code', countryCode)
     .eq('is_on_marketplace', true)
     .eq('payment_receiving_status', 'ACTIVE')
     .eq('is_verified', true)
