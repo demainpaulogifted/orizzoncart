@@ -544,6 +544,7 @@ export async function POST(request: NextRequest) {
           order_number: generateOrderNumber(),
 
           merchant_id: merchant.id,
+          currency_code: merchant.currency_code,
 
           customer_name:
             customer?.name || 'Customer',
@@ -649,6 +650,7 @@ export async function POST(request: NextRequest) {
         metadata: {
           order_id: order.id,
           merchant_id: merchant.id,
+          currency_code: merchant.currency_code,
           type: 'customer_order',
         },
       };
@@ -798,6 +800,7 @@ export async function POST(request: NextRequest) {
           meta: {
             order_id: order.id,
             merchant_id: merchant.id,
+          currency_code: merchant.currency_code,
             type: 'customer_order',
           },
         });
