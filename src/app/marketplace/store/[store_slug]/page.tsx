@@ -123,7 +123,9 @@ const { data } = await admin
 .from('products')
 .select('id, name, slug, price, images, currency_code')
 .eq('merchant_id', m.id)
-.eq('is_active', true)
+.not('currency_code', 'is', null)
+      .neq('currency_code', '')
+      .eq('is_active', true)
 .eq('is_digital', false)
 .order('created_at', { ascending: false })
 .limit(24);

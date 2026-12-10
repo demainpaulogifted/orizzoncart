@@ -148,7 +148,9 @@ export default async function MarketplacePage() {
         .select(
           'id, name, slug, price, compare_at_price, images, merchant_id, currency_code, created_at, is_flash_deal, flash_deal_price, flash_deal_ends_at'
         )
-        .in('merchant_id', merchantIds)
+        .not('currency_code', 'is', null)
+      .neq('currency_code', '')
+      .in('merchant_id', merchantIds)
         .eq('is_active', true)
         .eq('is_digital', false)
         .order('created_at', { ascending: false })

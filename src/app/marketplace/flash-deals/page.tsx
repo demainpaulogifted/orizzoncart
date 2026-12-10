@@ -44,6 +44,8 @@ export default async function FlashDealsPage() {
       .eq('show_in_marketplace', true)
       .eq('is_flash_deal', true)
       .eq('is_digital', false)
+      .not('currency_code', 'is', null)
+      .neq('currency_code', '')
       .in('merchant_id', merchantIds)
       .order('created_at', { ascending: false });
 
