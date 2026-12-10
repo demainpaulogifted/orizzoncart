@@ -307,6 +307,11 @@ export async function POST(request: Request) {
       supplier_product_id: productId,
       supplier_sku: String(cj.sku || ''),
       supplier_cost_currency: 'USD',
+      supplier_product_properties: Array.isArray(cj.productProEnSet)
+        ? cj.productProEnSet
+            .filter((value: any) => typeof value === 'string' && value.trim())
+            .map((value: string) => value.trim())
+        : [],
       supplier_cost_verified_at: new Date().toISOString(),
       supplier_videos: videos,
       supplier_category: category,

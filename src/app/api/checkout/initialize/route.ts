@@ -20,7 +20,6 @@ export async function POST(request: NextRequest) {
       items,
       customer,
       shipping_mode,
-      shipping_cost,
     } = body;
 
     const supabase = createAdminClient();
@@ -44,7 +43,8 @@ export async function POST(request: NextRequest) {
         account_number,
         paystack_subaccount_code,
         split_code_platform,
-        payout_method
+        payout_method,
+        shipping_flat_fee
       `)
       .eq('store_slug', store_slug)
       .single();
@@ -224,6 +224,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const hasUnreadyPhysicalDropshipItems = validProducts.some(
+      (product: any) =>
+        product.supplier &&
+        product.supplier_product_id &&
+        product.is_digital !== true
+    );
+
+    if (hasUnreadyPhysicalDropshipItems) {
+      return NextResponse.json(
+        {
+          error:
+            'Supplier-shipped products are temporarily unavailable for checkout while shipping and fulfillment are being verified. Please try again later.',
+          code: 'SUPPLIER_FULFILLMENT_NOT_READY',
+        },
+        { status: 409 }
+      );
+    }
+
     let subtotal = 0;
     const orderItems: any[] = [];
 
@@ -367,10 +385,8 @@ export async function POST(request: NextRequest) {
 
     const customerCountry = 'Nigeria';
 
-    let finalShippingCost = Math.max(
-      0,
-      Number(shipping_cost) || 0
-    );
+    // Never trust the shipping fee supplied by the browser.
+    let finalShippingCost = 0;
 
     let supplierShippingCost = 0;
 
@@ -392,11 +408,8 @@ export async function POST(request: NextRequest) {
     // A verified CJ quote requires the selected variant VID and origin country.
     // Keep supplierShippingCost at zero until that workflow is implemented.
 
-    // Merchant-defined shipping zones.
-    if (
-      isStandardDelivery &&
-      customer?.state
-    ) {
+    // Recalculate merchant delivery charges using server-side settings.
+    if (isStandardDelivery) {
       const { data: zones, error: zonesError } =
         await supabase
           .from('shipping_zones')
@@ -408,26 +421,28 @@ export async function POST(request: NextRequest) {
           'Failed to retrieve merchant shipping zones:',
           zonesError
         );
+
+        return NextResponse.json(
+          { error: 'Could not verify this store delivery fee. Please try again.' },
+          { status: 500 }
+        );
       }
 
       if (zones && zones.length > 0) {
+        if (!customer?.state) {
+          return NextResponse.json(
+            { error: 'Enter your state to calculate the delivery fee.' },
+            { status: 400 }
+          );
+        }
+
         selectedShippingZone =
           getShippingZoneForState(
             zones,
             customer.state
           );
 
-        if (selectedShippingZone) {
-          finalShippingCost =
-            getShippingZoneFee(
-              selectedShippingZone,
-              subtotal
-            );
-
-          shippingMethodLabel =
-            selectedShippingZone.zone_name ||
-            'Standard delivery';
-        } else {
+        if (!selectedShippingZone) {
           return NextResponse.json(
             {
               error:
@@ -436,11 +451,28 @@ export async function POST(request: NextRequest) {
             { status: 400 }
           );
         }
+
+        finalShippingCost = getShippingZoneFee(
+          selectedShippingZone,
+          subtotal
+        );
+
+        shippingMethodLabel =
+          selectedShippingZone.zone_name ||
+          'Standard delivery';
+      } else {
+        const configuredFlatFee = Number(
+          merchant.shipping_flat_fee ?? 2500
+        );
+
+        finalShippingCost =
+          Number.isFinite(configuredFlatFee) && configuredFlatFee >= 0
+            ? configuredFlatFee
+            : 2500;
       }
     }
 
-    // Pickup and local delivery are free of standard
-    // shipping charges.
+    // Pickup and local delivery do not incur merchant standard delivery fees.
     if (isPickup || isNeighbourhood) {
       finalShippingCost = 0;
       supplierShippingCost = 0;

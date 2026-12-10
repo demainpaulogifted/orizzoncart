@@ -96,30 +96,78 @@ async function getProductSnapshot(productId: string, token: string) {
     throw new Error(inventoryPayload.message || 'Could not retrieve CJ variant inventory.');
   }
 
-  const inventoryRows = Array.isArray(inventoryPayload.data)
-    ? inventoryPayload.data
-    : Array.isArray(inventoryPayload.data?.list)
-      ? inventoryPayload.data.list
-      : [];
+  const inventoryRows = inventoryPayload.data?.variantInventories;
+
+  if (!Array.isArray(inventoryRows)) {
+    throw new Error('CJ returned an unexpected variant inventory response.');
+  }
 
   const inventoryByVariant = new Map<string, number>();
-  for (const row of inventoryRows) {
-    const variantId = String(row.vid || row.variantId || row.productSku || '');
-    const quantity = Number(row.totalInventory ?? row.inventory ?? row.storageNum ?? 0);
-    if (variantId && Number.isFinite(quantity)) {
-      inventoryByVariant.set(
-        variantId,
-        (inventoryByVariant.get(variantId) || 0) + Math.max(0, quantity)
-      );
+  const warehouseInventoryMap = new Map<
+    string,
+    { vid: string; countryCode: string; inventory: number; verifiedWarehouse: number }
+  >();
+
+  for (const variantRow of inventoryRows) {
+    const variantId = String(variantRow.vid || '').trim();
+
+    if (!variantId || !Array.isArray(variantRow.inventory)) continue;
+
+    for (const warehouse of variantRow.inventory) {
+      const countryCode = String(warehouse.countryCode || '')
+        .trim()
+        .toUpperCase();
+      const quantity = Number(warehouse.totalInventory);
+      const verifiedWarehouse = Number(warehouse.verifiedWarehouse);
+
+      if (
+        !countryCode ||
+        !/^[A-Z]{2}$/.test(countryCode) ||
+        !Number.isFinite(quantity) ||
+        quantity < 0 ||
+        ![1, 2].includes(verifiedWarehouse)
+      ) {
+        continue;
+      }
+
+      const safeQuantity = Math.floor(quantity);
+
+      // Only verified warehouses count as sellable inventory.
+      if (verifiedWarehouse === 1) {
+        inventoryByVariant.set(
+          variantId,
+          (inventoryByVariant.get(variantId) || 0) + safeQuantity
+        );
+      }
+
+      const key = `${variantId}:${countryCode}:${verifiedWarehouse}`;
+      const existing = warehouseInventoryMap.get(key);
+
+      if (existing) {
+        existing.inventory += safeQuantity;
+      } else {
+        warehouseInventoryMap.set(key, {
+          vid: variantId,
+          countryCode,
+          inventory: safeQuantity,
+          verifiedWarehouse,
+        });
+      }
     }
   }
+
+  const warehouseInventory = Array.from(warehouseInventoryMap.values());
+
+  const productProperties = Array.isArray(detail?.productProEnSet)
+    ? detail.productProEnSet
+        .filter((value: any) => typeof value === 'string' && value.trim())
+        .map((value: string) => value.trim())
+    : [];
 
   const normalizedVariants = variants.map((variant: any) => {
     const id = String(variant.id || '');
     const cost = Number(variant.sellprice || 0);
-    const inventory = inventoryByVariant.has(id)
-      ? inventoryByVariant.get(id)!
-      : Number(variant.totalInventory || 0);
+    const inventory = inventoryByVariant.get(id) || 0;
 
     return {
       id,
@@ -142,6 +190,8 @@ async function getProductSnapshot(productId: string, token: string) {
     supplierCost: Math.min(...costs),
     inventory: normalizedVariants.reduce((sum: number, v: any) => sum + v.inventory, 0),
     inStock: normalizedVariants.some((v: any) => v.inventory > 0),
+    productProperties,
+    warehouseInventory,
   };
 }
 
@@ -229,6 +279,9 @@ async function syncDropshipProducts(merchantId?: string) {
           supplier_cost_verified_at: new Date().toISOString(),
           supplier_inventory: snapshot.inventory,
           supplier_stock_verified_at: new Date().toISOString(),
+          supplier_product_properties: snapshot.productProperties,
+          supplier_warehouse_inventory: snapshot.warehouseInventory,
+          supplier_warehouse_inventory_verified_at: new Date().toISOString(),
           supplier_sale_status: 'checked',
         },
         last_synced_at: new Date().toISOString(),
