@@ -3,19 +3,25 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
-const NIGERIAN_STATES = [
-  'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno',
-  'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT', 'Gombe', 'Imo',
-  'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa',
-  'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba',
-  'Yobe', 'Zamfara',
-];
+const COUNTRY_REGIONS: Record<string, string[]> = {
+  NG: ['Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara'],
+  US: ['Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'Delaware', 'Florida', 'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine', 'Maryland', 'Massachusetts', 'Michigan', 'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada', 'New Hampshire', 'New Jersey', 'New Mexico', 'New York', 'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon', 'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota', 'Tennessee', 'Texas', 'Utah', 'Vermont', 'Virginia', 'Washington', 'West Virginia', 'Wisconsin', 'Wyoming', 'District of Columbia'],
+  GB: ['England', 'Scotland', 'Wales', 'Northern Ireland', 'Greater London', 'South East', 'South West', 'East of England', 'West Midlands', 'East Midlands', 'North West', 'North East', 'Yorkshire and the Humber'],
+  CA: ['Alberta', 'British Columbia', 'Manitoba', 'New Brunswick', 'Newfoundland and Labrador', 'Northwest Territories', 'Nova Scotia', 'Nunavut', 'Ontario', 'Prince Edward Island', 'Quebec', 'Saskatchewan', 'Yukon'],
+  MX: ['Aguascalientes', 'Baja California', 'Baja California Sur', 'Campeche', 'Chiapas', 'Chihuahua', 'Ciudad de México', 'Coahuila', 'Colima', 'Durango', 'Guanajuato', 'Guerrero', 'Hidalgo', 'Jalisco', 'México', 'Michoacán', 'Morelos', 'Nayarit', 'Nuevo León', 'Oaxaca', 'Puebla', 'Querétaro', 'Quintana Roo', 'San Luis Potosí', 'Sinaloa', 'Sonora', 'Tabasco', 'Tamaulipas', 'Tlaxcala', 'Veracruz', 'Yucatán', 'Zacatecas'],
+};
+
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  NGN: '₦', USD: '$', GBP: '£', CAD: 'CA$', MXN: 'MX$',
+};
 
 export default function DeliveryZonesPage() {
   const [zones, setZones] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<any>(null);
   const [saving, setSaving] = useState(false);
+  const [countryCode, setCountryCode] = useState('NG');
+  const [currencyCode, setCurrencyCode] = useState('NGN');
 
   useEffect(() => {
     fetchZones();
@@ -27,6 +33,8 @@ export default function DeliveryZonesPage() {
       const res = await fetch('/api/dashboard/shipping-zones');
       const data = await res.json();
       setZones(data.zones || []);
+      setCountryCode(data.store?.country_code || 'NG');
+      setCurrencyCode(data.store?.currency_code || 'NGN');
     } catch (e: any) {
       toast.error(e.message);
     } finally {
@@ -132,18 +140,18 @@ export default function DeliveryZonesPage() {
                         )}
                       </p>
                       <p className="text-xs text-gray-500">
-                        {zone.states.length > 0 ? zone.states.join(', ') : 'All other states'}
+                        {(zone.states || []).length > 0 ? zone.states.join(', ') : 'All other regions'}
                       </p>
                     </div>
                     <div className="text-right">
                       <p className="font-extrabold text-purple-700">
                         {Number(zone.flat_fee) === 0
                           ? 'FREE'
-                          : `₦${Number(zone.flat_fee).toLocaleString()}`}
+                          : `${CURRENCY_SYMBOLS[currencyCode] || currencyCode} ${Number(zone.flat_fee).toLocaleString()}`}
                       </p>
                       {zone.free_shipping_threshold && (
                         <p className="text-[10px] text-green-600 font-bold">
-                          Free over ₦{Number(zone.free_shipping_threshold).toLocaleString()}
+                          Free over {CURRENCY_SYMBOLS[currencyCode] || currencyCode} {Number(zone.free_shipping_threshold).toLocaleString()}
                         </p>
                       )}
                     </div>
@@ -186,17 +194,17 @@ export default function DeliveryZonesPage() {
             </div>
 
             <div>
-              <label className="text-xs font-bold text-gray-600 block mb-1">States Covered</label>
+              <label className="text-xs font-bold text-gray-600 block mb-1">States / Provinces / Regions Covered</label>
               <div className="border rounded-lg p-3 max-h-48 overflow-y-auto space-y-1">
-                {NIGERIAN_STATES.map((state) => (
+                {(COUNTRY_REGIONS[countryCode] || []).map((state) => (
                   <label key={state} className="flex items-center gap-2 text-sm">
                     <input
                       type="checkbox"
-                      checked={editing.states.includes(state)}
+                      checked={(editing.states || []).includes(state)}
                       onChange={(e) => {
                         const newStates = e.target.checked
                           ? [...editing.states, state]
-                          : editing.states.filter((s: string) => s !== state);
+                          : (editing.states || []).filter((s: string) => s !== state);
                         setEditing({ ...editing, states: newStates });
                       }}
                     />
@@ -205,12 +213,12 @@ export default function DeliveryZonesPage() {
                 ))}
               </div>
               <p className="text-[10px] text-gray-400 mt-1">
-                Leave empty to apply to all other states not covered by other zones
+                Leave empty to use this zone as a fallback for regions not covered by other zones
               </p>
             </div>
 
             <div>
-              <label className="text-xs font-bold text-gray-600 block mb-1">Delivery Fee (₦)</label>
+              <label className="text-xs font-bold text-gray-600 block mb-1">Delivery Fee ({CURRENCY_SYMBOLS[currencyCode] || currencyCode})</label>
               <input
                 type="number"
                 value={editing.flat_fee}
@@ -222,7 +230,7 @@ export default function DeliveryZonesPage() {
 
             <div>
               <label className="text-xs font-bold text-gray-600 block mb-1">
-                Free Delivery Threshold (₦) – Optional
+                Free Delivery Threshold ({CURRENCY_SYMBOLS[currencyCode] || currencyCode}) – Optional
               </label>
               <input
                 type="number"
@@ -233,7 +241,7 @@ export default function DeliveryZonesPage() {
                     free_shipping_threshold: e.target.value ? Number(e.target.value) : null,
                   })
                 }
-                placeholder="e.g., 50000 for free delivery over ₦50k"
+                placeholder="Enter the order total required for free delivery"
                 className="w-full px-3 py-2 border rounded-lg text-sm"
               />
             </div>

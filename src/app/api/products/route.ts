@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
   const { data: merchant } = await admin
     .from('merchants')
     .select(
-      'id, is_active, is_verified, is_on_marketplace, cart_status, checkout_status, payment_receiving_status, maintenance_expires_at, shipping_mode, shipping_flat_fee, shipping_pickup_address, shipping_offer_delivery, shipping_offer_pickup, shipping_offer_local, shipping_local_label'
+      'id, country_code, currency_code, is_active, is_verified, is_on_marketplace, cart_status, checkout_status, payment_receiving_status, maintenance_expires_at, shipping_mode, shipping_flat_fee, shipping_pickup_address, shipping_offer_delivery, shipping_offer_pickup, shipping_offer_local, shipping_local_label'
     )
     .eq('store_slug', slug)
     .single();
@@ -71,19 +71,27 @@ export async function GET(request: NextRequest) {
     .eq('is_active', true)
     .order('created_at', { ascending: false });
 
+  const countryCode = String(merchant.country_code || 'NG').toUpperCase();
+  const currencyCode = String(merchant.currency_code || 'NGN').toUpperCase();
+  const legacyFlatFee = merchant.shipping_flat_fee ?? (countryCode === 'NG' ? 2500 : 0);
+
   return NextResponse.json({
+    store: {
+      country_code: countryCode,
+      currency_code: currencyCode,
+    },
     products: products || [],
     showcase,
     shipping: {
       // Legacy fields (old checkout compatibility)
       mode: merchant.shipping_mode || 'FLAT',
-      flat_fee: merchant.shipping_flat_fee ?? 2500,
+      flat_fee: legacyFlatFee,
       pickup_address:
         merchant.shipping_pickup_address || '',
 
       // Merchant delivery options
       delivery: merchant.shipping_offer_delivery !== false,
-      delivery_fee: merchant.shipping_flat_fee ?? 2500,
+      delivery_fee: legacyFlatFee,
       pickup: merchant.shipping_offer_pickup === true,
       local: merchant.shipping_offer_local === true,
       local_label:

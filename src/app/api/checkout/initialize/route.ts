@@ -383,7 +383,9 @@ export async function POST(request: NextRequest) {
     const isStandardDelivery =
       !isPickup && !isNeighbourhood;
 
-    const customerCountry = 'Nigeria';
+    const customerCountry =
+      new Intl.DisplayNames(['en'], { type: 'region' }).of(merchantCountry) ||
+      merchantCountry;
 
     // Never trust the shipping fee supplied by the browser.
     let finalShippingCost = 0;
@@ -461,14 +463,15 @@ export async function POST(request: NextRequest) {
           selectedShippingZone.zone_name ||
           'Standard delivery';
       } else {
+        const legacyFlatFee = merchantCountry === 'NG' ? 2500 : 0;
         const configuredFlatFee = Number(
-          merchant.shipping_flat_fee ?? 2500
+          merchant.shipping_flat_fee ?? legacyFlatFee
         );
 
         finalShippingCost =
           Number.isFinite(configuredFlatFee) && configuredFlatFee >= 0
             ? configuredFlatFee
-            : 2500;
+            : legacyFlatFee;
       }
     }
 

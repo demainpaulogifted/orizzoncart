@@ -71,8 +71,16 @@ function getImageUrl(raw: unknown): string | null {
   return null;
 }
 
-function money(value: number): string {
-  return `₦${Number(value || 0).toLocaleString("en-NG")}`;
+function money(value: number, currencyCode: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: currencyCode || "NGN",
+      maximumFractionDigits: 2,
+    }).format(Number(value || 0));
+  } catch {
+    return `${currencyCode || "NGN"} ${Number(value || 0).toLocaleString()}`;
+  }
 }
 
 export default function CheckoutPage() {
@@ -83,6 +91,10 @@ export default function CheckoutPage() {
 
   const [cart, setCart] = useState<SharedCartItem[]>([]);
   const [shipping, setShipping] = useState<ShippingOptions | null>(null);
+  const [store, setStore] = useState({
+    country_code: "NG",
+    currency_code: "NGN",
+  });
   const [loading, setLoading] = useState(true);
   const [busyItems, setBusyItems] = useState<string[]>([]);
   const [method, setMethod] = useState<ShippingMethod>("DELIVERY");
@@ -139,6 +151,14 @@ export default function CheckoutPage() {
         if (!response.ok) {
           throw new Error(data.error || "Could not load store delivery options.");
         }
+
+        const countryCode = String(data.store?.country_code || "NG").toUpperCase();
+        const currencyCode = String(data.store?.currency_code || "NGN").toUpperCase();
+
+        setStore({
+          country_code: countryCode,
+          currency_code: currencyCode,
+        });
 
         const shippingOptions: ShippingOptions | null = data.shipping || null;
         setShipping(shippingOptions);
@@ -202,9 +222,9 @@ export default function CheckoutPage() {
 
   const deliveryDescription = hasZones
     ? matchedZone
-      ? `${matchedZone.zone_name} delivery fee: ${shippingCost === 0 ? "FREE" : money(shippingCost)}`
+      ? `${matchedZone.zone_name} delivery fee: ${shippingCost === 0 ? "FREE" : money(shippingCost, store.currency_code)}`
       : "Enter your state to see the delivery zone and fee"
-    : `Delivery fee: ${money(Number(shipping?.delivery_fee || 0))}`;
+    : `Delivery fee: ${money(Number(shipping?.delivery_fee || 0), store.currency_code)}`;
 
   const options: DeliveryOption[] = [
     ...(shipping?.delivery
@@ -279,7 +299,7 @@ export default function CheckoutPage() {
             variant_id: item.variant_id || "",
             quantity: item.quantity,
           })),
-          customer: { ...form, country: "Nigeria" },
+          customer: { ...form, country: store.country_code },
           shipping_mode: method,
           shipping_cost: shippingCost,
           shipping_zone_id: method === "DELIVERY" ? matchedZone?.id || null : null,
@@ -377,7 +397,7 @@ export default function CheckoutPage() {
                         <>
                           <p className="font-bold text-purple-900">Delivery zone: {matchedZone.zone_name}</p>
                           <p className="text-purple-700">
-                            Delivery fee: {shippingCost === 0 ? "FREE" : money(shippingCost)}
+                            Delivery fee: {shippingCost === 0 ? "FREE" : money(shippingCost, store.currency_code)}
                           </p>
                         </>
                       ) : (
@@ -435,7 +455,7 @@ export default function CheckoutPage() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-bold text-gray-900">{item.name}</p>
-                        <p className="text-xs text-gray-500">{money(Number(item.price || 0))}</p>
+                        <p className="text-xs text-gray-500">{money(Number(item.price || 0), store.currency_code)}</p>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -452,7 +472,7 @@ export default function CheckoutPage() {
                           aria-label={`Increase ${item.name} quantity`}
                         >+</button>
                       </div>
-                      <span className="text-sm font-bold">{money(Number(item.price || 0) * item.quantity)}</span>
+                      <span className="text-sm font-bold">{money(Number(item.price || 0) * item.quantity, store.currency_code)}</span>
                     </div>
                   );
                 })
@@ -461,18 +481,18 @@ export default function CheckoutPage() {
               <div className="space-y-2 border-t pt-3 text-sm">
                 <div className="flex justify-between">
                   <span className="text-gray-500">Subtotal</span>
-                  <span className="font-bold">{money(subtotal)}</span>
+                  <span className="font-bold">{money(subtotal, store.currency_code)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-500">
                     {method === "DELIVERY" ? "Delivery" : method === "PICKUP" ? "Pickup" : "Neighbourhood delivery"}
                     {method === "DELIVERY" && matchedZone && hasZones ? ` (${matchedZone.zone_name})` : ""}
                   </span>
-                  <span className="font-bold">{shippingCost === 0 ? "FREE" : money(shippingCost)}</span>
+                  <span className="font-bold">{shippingCost === 0 ? "FREE" : money(shippingCost, store.currency_code)}</span>
                 </div>
                 <div className="flex justify-between border-t pt-2 text-base font-extrabold">
                   <span>Total</span>
-                  <span className="text-purple-700">{money(total)}</span>
+                  <span className="text-purple-700">{money(total, store.currency_code)}</span>
                 </div>
               </div>
 
@@ -481,7 +501,7 @@ export default function CheckoutPage() {
                 disabled={paying || loading || cart.length === 0}
                 className="w-full rounded-xl bg-green-600 py-4 font-extrabold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {paying ? "Redirecting to payment…" : `Pay ${money(total)} securely`}
+                {paying ? "Redirecting to payment…" : `Pay ${money(total, store.currency_code)} securely`}
               </button>
               <p className="text-center text-xs text-gray-400">🔒 Payment is handled by your configured payment provider.</p>
             </section>

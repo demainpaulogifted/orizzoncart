@@ -20,7 +20,13 @@ export async function GET() {
     .eq('merchant_id', merchant.id)
     .order('created_at', { ascending: true });
 
-  return NextResponse.json({ zones: zones || [] });
+  return NextResponse.json({
+    zones: zones || [],
+    store: {
+      country_code: merchant.country_code || 'NG',
+      currency_code: merchant.currency_code || 'NGN',
+    },
+  });
 }
 
 export async function POST(request: Request) {

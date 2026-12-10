@@ -29,20 +29,27 @@ async function getMerchant() {
 
   const admin = createAdminClient();
 
-  let query = admin
+  const { data: merchants, error } = await admin
     .from('merchants')
     .select('id, user_id, payment_receiving_status')
     .eq('user_id', user.id);
 
-  if (activeMerchantId) {
-    query = query.eq('id', activeMerchantId);
+  if (error) {
+    return {
+      error: 'Could not load your stores.',
+      status: 500,
+    };
   }
 
-  const { data: merchant, error } = await query.maybeSingle();
+  const merchantList = merchants || [];
+  const merchant =
+    merchantList.find((item) => item.id === activeMerchantId) ||
+    merchantList[0] ||
+    null;
 
-  if (error || !merchant) {
+  if (!merchant) {
     return {
-      error: 'No active store was found for your account.',
+      error: 'No store was found for your account.',
       status: 404,
     };
   }
