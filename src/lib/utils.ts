@@ -33,3 +33,7 @@ export function generateOrderNumber(): string {
   const random = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
   return `ORD-${year}${month}${day}-${random}`;
 }
+
+export function generateMerchantId(): string {
+  return `MERCH-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+}

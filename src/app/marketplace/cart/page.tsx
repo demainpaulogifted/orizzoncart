@@ -1,4 +1,5 @@
 "use client";
+import { formatCurrency } from "@/lib/format-currency";
 
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
@@ -52,7 +53,7 @@ function getImageUrl(raw: unknown): string | null {
 }
 
 function formatNaira(value: number) {
-  return formatCurrency(value, currencyCode);
+  return formatCurrency(value, "NGN");
 }
 
 function getStoreUrl(slug: string) {

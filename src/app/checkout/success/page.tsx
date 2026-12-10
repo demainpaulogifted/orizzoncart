@@ -34,6 +34,7 @@ type OrderInfo = {
   subtotal: number;
   shipping_cost: number;
   total_amount: number;
+  currency_code: string;
   tracking_number: string | null;
 
   shipping_method: string;

@@ -1,3 +1,4 @@
+import { notFound } from "next/navigation";
 import { formatCurrency } from '@/lib/format-currency';
 import type { Metadata } from 'next';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';

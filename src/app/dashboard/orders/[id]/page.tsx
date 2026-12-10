@@ -1,10 +1,9 @@
-import { formatCurrency } from "@/lib/format-currency";
 'use client';
+import { formatCurrency, formatDate } from "@/lib/utils";
 
 import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { formatCurrency, formatDate } from '@/lib/utils';
 import { downloadReceipt } from '@/lib/receipt';
 import Link from 'next/link';
 import { toast } from 'sonner';

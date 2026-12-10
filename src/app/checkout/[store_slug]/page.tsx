@@ -1,5 +1,5 @@
-import { formatCurrency } from "@/lib/format-currency";
 "use client";
+import { formatCurrency } from "@/lib/format-currency";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";

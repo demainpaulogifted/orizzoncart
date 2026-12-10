@@ -1,7 +1,8 @@
+import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
+import { notFound } from 'next/navigation';
 import { formatCurrency } from '@/lib/format-currency';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottomNav';
 import { TrackProductView } from '@/components/TrackProductView';
@@ -51,6 +52,7 @@ export async function generateMetadata({
   params,
 }: ProductMetadataProps): Promise<Metadata> {
   const { slug } = await params;
+  const countryCode = await getMarketplaceCountryCode();
   const admin = createAdminClient();
 
   const { data: product } = await admin
@@ -62,7 +64,7 @@ export async function generateMetadata({
     .maybeSingle();
 
   if (!product) {
-  if (product && product.merchants?.country_code !== countryCode) {
+  if (product && (product as any).merchants?.country_code !== countryCode) {
     return notFound();
   }
     return {
@@ -133,6 +135,7 @@ export default async function MarketplaceProductPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  const countryCode = await getMarketplaceCountryCode();
   const admin = createAdminClient();
 
   const { data: product } = await admin
@@ -199,10 +202,10 @@ export default async function MarketplaceProductPage({
           <div className="p-4 space-y-3">
             <h1 className="text-xl font-extrabold text-gray-900">{product.name}</h1>
             <p className="text-2xl font-extrabold text-purple-700">
-              {formatCurrency(product.price, product.currency_code)}
+              {formatCurrency(product.price, (product as any).currency_code)}
               {product.compare_at_price && Number(product.compare_at_price) > Number(product.price) ? (
                 <span className="ml-2 text-sm text-gray-400 line-through font-medium">
-                  {formatCurrency(product.compare_at_price, product.currency_code)}
+                  {formatCurrency(product.compare_at_price, (product as any).currency_code)}
                 </span>
               ) : null}
             </p>

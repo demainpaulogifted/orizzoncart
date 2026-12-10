@@ -1,5 +1,5 @@
-import { formatCurrency } from "@/lib/format-currency";
 'use client';
+import { formatCurrency } from "@/lib/format-currency";
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';

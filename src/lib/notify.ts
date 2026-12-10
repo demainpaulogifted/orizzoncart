@@ -17,8 +17,8 @@ function getResend() {
   return new Resend(key);
 }
 
-function formatNaira(amount: number, currencyCode: string = "NGN") {
-  return formatCurrency(amount, currencyCode);
+function formatNaira(amount: number) {
+  return formatCurrency(amount, "NGN");
 }
 
 function escapeHTML(value: any): string {
@@ -150,7 +150,7 @@ function buildCustomerEmailHTML(params: {
             <span style="color:#888">× ${item.quantity}</span>
           </td>
           <td style="padding:12px 0;border-bottom:1px solid #eee;text-align:right;font-size:14px;font-weight:600">
-            ${formatNaira(item.price * item.quantity, currencyCode)}
+            ${formatNaira(item.price * item.quantity)}
           </td>
         </tr>`
     )
@@ -172,7 +172,7 @@ function buildCustomerEmailHTML(params: {
                       </a>
                     </td>
                     <td style="text-align:right;font-weight:600">
-                      ${formatNaira(p.price, currencyCode)}
+                      ${formatNaira(p.price)}
                     </td>
                   </tr>`
               )
@@ -223,16 +223,16 @@ ${itemsRows}
 <table width="100%" style="margin-top:18px">
 <tr>
 <td>Subtotal</td>
-<td align="right">${formatNaira(subtotal, currencyCode)}</td>
+<td align="right">${formatNaira(subtotal)}</td>
 </tr>
 <tr>
 <td>Delivery Fee</td>
-<td align="right">${formatNaira(shippingCost, currencyCode)}</td>
+<td align="right">${formatNaira(shippingCost)}</td>
 </tr>
 <tr>
 <td style="padding-top:12px;border-top:1px solid #eee;font-weight:bold">Total Paid</td>
 <td align="right" style="padding-top:12px;border-top:1px solid #eee;font-weight:bold">
-${formatNaira(total, currencyCode)}
+${formatNaira(total)}
 </td>
 </tr>
 </table>
@@ -335,7 +335,7 @@ function buildMerchantEmailHTML(params: {
 <td style="padding:28px">
 <div style="background:#ecfdf5;padding:20px;border-radius:12px">
 <strong style="font-size:12px">ORDER TOTAL</strong>
-<h1 style="margin:8px 0;color:#065f46">${formatNaira(total, currencyCode)}</h1>
+<h1 style="margin:8px 0;color:#065f46">${formatNaira(total)}</h1>
 Order ${escapeHTML(orderNumber)}<br>
 Tracking: ${escapeHTML(trackingNumber)}
 </div>
@@ -349,7 +349,7 @@ Tracking: ${escapeHTML(trackingNumber)}
 <p><strong>Source:</strong> ${escapeHTML(orderSource)}</p>
 <p><strong>Delivery Method:</strong> ${escapeHTML(shippingMethod)}</p>
 <p><strong>Delivery Zone:</strong> ${escapeHTML(deliveryZone)}</p>
-<p><strong>Delivery Fee:</strong> ${formatNaira(shippingFee, currencyCode)}</p>
+<p><strong>Delivery Fee:</strong> ${formatNaira(shippingFee)}</p>
 <p><strong>Address:</strong> ${escapeHTML(shippingAddress)}</p>
 <p><strong>Items:</strong><br>${escapeHTML(itemsSummary)}</p>
 
@@ -615,7 +615,7 @@ export async function sendOrderAlert(
 
       const payload = JSON.stringify({
         title: '💰 New Order!',
-        body: `${order.customer_name} paid ${formatNaira(order.total_amount, order.currency_code || "NGN")} — ${order.order_number}`,
+        body: `${order.customer_name} paid ${formatNaira(order.total_amount)} — ${order.order_number}`,
         url: `/dashboard/orders/${order.id}`,
       });
 

@@ -1,5 +1,5 @@
-import { formatCurrency } from "@/lib/format-currency";
 'use client';
+import { formatCurrency } from "@/lib/format-currency";
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
@@ -103,7 +103,7 @@ export default function ThemeSettingsPage() {
               <div className="p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold text-gray-900">{theme.display_name}</h3>
-                  <span className="text-sm font-extrabold text-purple-600">{formatCurrency(price, prod?.currency_code || "NGN")}</span>
+                  <span className="text-sm font-extrabold text-purple-600">{formatCurrency(price, "NGN")}</span>
                 </div>
                 <p className="text-xs text-gray-500">{theme.description}</p>
                 <div className="grid grid-cols-2 gap-2">
