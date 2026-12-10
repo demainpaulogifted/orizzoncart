@@ -29,8 +29,8 @@ export default async function FlashDealsPage() {
     .eq('payment_receiving_status', 'ACTIVE')
     .eq('is_verified', true)
     .eq('is_active', true)
-    .eq('merchant_type', 'physical');
-    .eq('country_code', countryCode)
+    .eq('merchant_type', 'physical')
+    .eq('country_code', countryCode);
 
   const merchantIds = (merchants || []).map((m) => m.id);
   const merchantMap = new Map((merchants || []).map((m) => [m.id, m]));
