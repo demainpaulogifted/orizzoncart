@@ -493,12 +493,6 @@ export async function POST(request: NextRequest) {
     // Supplier freight is tracked separately only after a verified quote.
 
     
-    // Handover Section 5: Validate product currency matches merchant currency
-    const productCurrency = item.currency_code || merchant.currency_code;
-    if (productCurrency !== merchant.currency_code) {
-      return NextResponse.json({ error: 'Product currency mismatch. Please contact the store.' }, { status: 400 });
-    }
-    
     const totalAmount =
       subtotal + finalShippingCost;
 
@@ -570,7 +564,7 @@ export async function POST(request: NextRequest) {
 
           subtotal,
 
-          shipping_cost: finalShippingCost,
+          shipping_cost: finalShippingCost ?? 0,
 
           supplier_shipping_cost:
             supplierShippingCost,
