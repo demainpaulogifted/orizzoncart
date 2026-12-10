@@ -36,4 +36,5 @@ next-env.d.ts
 
 # IDE
 .idea
-.vscodesupabase/.temp/
+.vscode
+supabase/.temp/
