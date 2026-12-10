@@ -126,6 +126,8 @@ export default async function ShopPage({
       )
       .eq('is_active', true)
       .eq('is_digital', false)
+      .not('currency_code', 'is', null)
+      .neq('currency_code', '')
       .in('merchant_id', ids)
       .order('created_at', { ascending: false })
       .limit(200);

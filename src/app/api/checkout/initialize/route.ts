@@ -470,7 +470,7 @@ export async function POST(request: NextRequest) {
           selectedShippingZone.zone_name ||
           'Standard delivery';
       } else {
-        const legacyFlatFee = merchantCountry === 'NG' ? 2500 : 0;
+        const legacyFlatFee = merchantCountry === 'NG' ? null // Legacy 2500 wiped - merchant must configure : 0;
         const configuredFlatFee = Number(
           merchant.shipping_flat_fee ?? legacyFlatFee
         );
@@ -492,6 +492,13 @@ export async function POST(request: NextRequest) {
     // Merchant delivery fees remain customer-facing.
     // Supplier freight is tracked separately only after a verified quote.
 
+    
+    // Handover Section 5: Validate product currency matches merchant currency
+    const productCurrency = item.currency_code || merchant.currency_code;
+    if (productCurrency !== merchant.currency_code) {
+      return NextResponse.json({ error: 'Product currency mismatch. Please contact the store.' }, { status: 400 });
+    }
+    
     const totalAmount =
       subtotal + finalShippingCost;
 
@@ -537,6 +544,12 @@ export async function POST(request: NextRequest) {
     // CREATE ORDER
     // ==========================================
 
+    
+    // Handover Section C: Reject checkout if merchant hasn't configured shipping
+    if (finalShippingCost === null || finalShippingCost === undefined || isNaN(finalShippingCost)) {
+      return NextResponse.json({ error: 'Merchant shipping not configured. Please contact store.' }, { status: 400 });
+    }
+    
     const { data: order, error: orderError } =
       await supabase
         .from('orders')
@@ -544,6 +557,7 @@ export async function POST(request: NextRequest) {
           order_number: generateOrderNumber(),
 
           merchant_id: merchant.id,
+          currency_code: merchant.currency_code,
 
           customer_name:
             customer?.name || 'Customer',
@@ -649,6 +663,7 @@ export async function POST(request: NextRequest) {
         metadata: {
           order_id: order.id,
           merchant_id: merchant.id,
+          currency_code: merchant.currency_code,
           type: 'customer_order',
         },
       };
@@ -798,6 +813,7 @@ export async function POST(request: NextRequest) {
           meta: {
             order_id: order.id,
             merchant_id: merchant.id,
+          currency_code: merchant.currency_code,
             type: 'customer_order',
           },
         });
