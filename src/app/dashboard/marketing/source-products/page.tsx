@@ -7,7 +7,7 @@ const SUPPLIERS = [
   {
     id: 'cj',
     name: 'CJ Dropshipping',
-    description: '500,000+ products, fast shipping, auto-fulfillment',
+    description: 'Browse CJ products and import them into your connected store.',
     icon: '📦',
     docsUrl: 'https://cjdropshipping.com/api',
     live: true, // Real API available now
@@ -36,14 +36,37 @@ export default function SourceProductsPage() {
   const [keyword, setKeyword] = useState('');
   const [products, setProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [totalProducts, setTotalProducts] = useState(0);
   const [importing, setImporting] = useState('');
   const [importingUrl, setImportingUrl] = useState(false);
 
   useEffect(() => {
-    fetch('/api/dropshipping/connections')
-      .then(r => r.json())
-      .then(d => setConnections(d.connections || []))
-      .catch(() => {});
+    let cancelled = false;
+
+    async function loadConnections() {
+      try {
+        const response = await fetch('/api/dropshipping/connections');
+        const data = await response.json();
+        if (cancelled) return;
+
+        const connected = data.connections || [];
+        setConnections(connected);
+
+        if (connected.some((connection: any) =>
+          connection.supplier === 'cj' && connection.status === 'connected'
+        )) {
+          setActiveSupplier('cj');
+          void loadProducts('cj', 1);
+        }
+      } catch {
+        if (!cancelled) toast.error('Could not load your supplier connections.');
+      }
+    }
+
+    void loadConnections();
+    return () => { cancelled = true; };
   }, []);
 
   async function connectSupplier(supplierId: string) {
@@ -72,6 +95,8 @@ export default function SourceProductsPage() {
 
       toast.success(`✅ Connected to ${supplierId.toUpperCase()} (LIVE)!`);
       setConnections(prev => [...prev.filter(c => c.supplier !== supplierId), { supplier: supplierId, status: 'connected' }]);
+      setActiveSupplier(supplierId);
+      void loadProducts(supplierId, 1);
     } catch (e: any) {
       toast.error(e.message);
     }
@@ -91,34 +116,56 @@ export default function SourceProductsPage() {
     }
   }
 
-  async function search() {
-    if (!activeSupplier || !keyword.trim()) return;
+  async function loadProducts(supplierId: string, pageNumber = 1) {
+    if (!supplierId) return;
+
     setLoading(true);
     try {
       const res = await fetch('/api/dropshipping/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ supplier: activeSupplier, keyword, page: 1 }),
+        body: JSON.stringify({
+          supplier: supplierId,
+          keyword: keyword.trim(),
+          page: pageNumber,
+          size: 20,
+        }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      setProducts(data.products || []);
-    } catch (e: any) {
-      toast.error(e.message);
+      if (!res.ok) throw new Error(data.error || 'Could not load supplier products.');
+
+      const incoming = Array.isArray(data.products) ? data.products : [];
+      setProducts(previous => {
+        if (pageNumber === 1) return incoming;
+        const existingIds = new Set(previous.map(product => product.supplier_product_id));
+        return [...previous, ...incoming.filter(
+          (product: any) => !existingIds.has(product.supplier_product_id)
+        )];
+      });
+      setCurrentPage(pageNumber);
+      setHasMore(Boolean(data.hasMore));
+      setTotalProducts(Number(data.total || 0));
+    } catch (error: any) {
+      toast.error(error.message || 'Product catalogue could not be loaded.');
     } finally {
       setLoading(false);
     }
   }
 
+  function search() {
+    return loadProducts(activeSupplier, 1);
+  }
+
   async function importProduct(p: any) {
+    const supplierCostUSD = Number(p.cost);
     const sellingPrice = prompt(
-      `Supplier cost: ₦${p.cost.toLocaleString()}\nEnter your selling price (e.g., ${Math.round(p.cost * 2.5).toLocaleString()} for 150% markup):`
+      `CJ supplier cost: $${Number.isFinite(supplierCostUSD) ? supplierCostUSD.toFixed(2) : 'unavailable'} USD\nEnter ONE selling price in your store currency. This same price applies to EVERY variant. Check each variant's supplier cost and your profit margin before importing:`
     );
     if (!sellingPrice) return;
 
     const price = Number(sellingPrice);
-    if (isNaN(price) || price <= p.cost) {
-      toast.error('Selling price must be higher than supplier cost');
+    if (!Number.isFinite(price) || price <= 0) {
+      toast.error('Enter a valid selling price greater than zero in your store currency');
       return;
     }
 
@@ -136,67 +183,11 @@ export default function SourceProductsPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      toast.success(`✅ Imported! Profit per sale: ₦${(price - p.cost - (p.shipping_cost || 0)).toLocaleString()}`);
+      toast.success('Product imported. CJ supplier cost is recorded in USD; profit will be shown after currency conversion and freight verification.');
     } catch (e: any) {
       toast.error(e.message);
     } finally {
       setImporting('');
-    }
-  }
-
-  // 🔗 Import by CJ product link — works even while CJ API is upgrading
-  async function importByLink() {
-    const url = prompt('Paste the CJ product link (from the CJ app or website):');
-    if (!url) return;
-
-    // 1) Fetch + parse real product data
-    setImportingUrl(true);
-    let draft: any = null;
-    try {
-      const res = await fetch('/api/dropshipping/import-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      draft = data.draft;
-    } catch (e: any) {
-      toast.error(e.message);
-      setImportingUrl(false);
-      return;
-    }
-    setImportingUrl(false);
-
-    // 2) Show cost + per-country shipping, THEN let merchant price it
-    const matrix = Object.entries(draft.shipping || {})
-      .map(([c, v]) => `\( {c}: ₦ \){Number(v).toLocaleString()}`)
-      .join('  •  ');
-
-    const sellingPrice = prompt(
-      `📦 ${draft.title}\n\n` +
-      `Supplier cost: \( {draft.currency === 'NGN' ? '₦' : ' \)'}\( {Number(draft.cost).toLocaleString()} (≈ ₦ \){Number(draft.costNgn).toLocaleString()})\n` +
-      `Est. shipping — ${matrix}\n` +
-      `(estimates until CJ API is restored)\n\n` +
-      `Enter your selling price (₦):`
-    );
-    if (!sellingPrice) return;
-
-    // 3) Save with the chosen price
-    setImportingUrl(true);
-    try {
-      const res = await fetch('/api/dropshipping/import-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ draft, sellingPrice: Number(sellingPrice) }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      toast.success(`✅ Imported: ${draft.title}`);
-    } catch (e: any) {
-      toast.error(e.message);
-    } finally {
-      setImportingUrl(false);
     }
   }
 
@@ -213,24 +204,7 @@ export default function SourceProductsPage() {
       </div>
 
       <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-xs text-blue-900">
-        <strong>🌍 Live vs Coming Soon:</strong> CJ Dropshipping connects with a real API key for live search & auto-fulfillment. Alibaba & AliExpress are in official API approval — they'll unlock automatically once access is granted. No fake connections.
-      </div>
-
-      {/* 🔗 Import by CJ Link — works during CJ API migration */}
-      <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex items-center justify-between gap-3">
-        <div>
-          <p className="text-sm font-bold text-green-900">🔗 CJ API upgrading? No problem.</p>
-          <p className="text-xs text-green-700 mt-0.5">
-            Paste any CJ product link and import it instantly — works even while CJ's API is down.
-          </p>
-        </div>
-        <button
-          onClick={importByLink}
-          disabled={importingUrl}
-          className="px-4 py-2.5 bg-green-600 text-white text-xs font-bold rounded-lg hover:bg-green-700 disabled:opacity-50 shrink-0"
-        >
-          {importingUrl ? 'Importing...' : 'Import by Link'}
-        </button>
+        <strong>🌍 Live vs Coming Soon:</strong> CJ Dropshipping connects with a real API key for live catalogue browsing and product imports. Alibaba & AliExpress are in official API approval — they'll unlock automatically once access is granted. No fake connections.
       </div>
 
       {/* Supplier Connections */}
@@ -305,13 +279,13 @@ export default function SourceProductsPage() {
       {/* Search Section */}
       {activeSupplier && (
         <section className="space-y-3">
-          <h2 className="font-bold text-lg">Search {SUPPLIERS.find(s => s.id === activeSupplier)?.name} (live)</h2>
+          <div className="flex items-center justify-between gap-3"><h2 className="font-bold text-lg">CJ Product List</h2><span className="text-xs text-gray-500">{totalProducts ? `${totalProducts.toLocaleString()} products available` : 'Live CJ catalogue'}</span></div>
           <div className="flex gap-2">
             <input
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && search()}
-              placeholder="Search products (e.g., 'wireless earbuds', 'yoga mat')"
+              placeholder="Optional: search products by name or keyword"
               className="flex-1 px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-purple-500"
             />
             <button
@@ -319,7 +293,7 @@ export default function SourceProductsPage() {
               disabled={loading}
               className="px-6 py-3 bg-purple-600 text-white font-bold rounded-xl hover:bg-purple-700 disabled:opacity-50"
             >
-              {loading ? 'Searching...' : 'Search'}
+              {loading ? 'Loading...' : 'Search'}
             </button>
           </div>
         </section>
@@ -336,8 +310,8 @@ export default function SourceProductsPage() {
               <div className="p-3 space-y-2">
                 <p className="text-xs font-medium line-clamp-2">{p.title}</p>
                 <div className="text-xs text-gray-500">
-                  <p>Cost: ₦{p.cost.toLocaleString()}</p>
-                  <p>Shipping: ₦{(p.shipping_cost || 0).toLocaleString()}</p>
+                  <p>Supplier cost: ${Number(p.cost || 0).toFixed(2)} USD</p>
+                  <p>Shipping: Quote required</p>
                 </div>
                 <button
                   onClick={() => importProduct(p)}
@@ -349,6 +323,29 @@ export default function SourceProductsPage() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {activeSupplier && products.length === 0 && !loading && (
+        <div className="rounded-xl border border-dashed p-8 text-center text-sm text-gray-500">
+          No products are currently displayed. Try a keyword search or check your CJ connection.
+        </div>
+      )}
+
+      {products.length > 0 && (
+        <div className="flex flex-col items-center gap-2 py-4">
+          <p className="text-xs text-gray-500">
+            Showing {products.length} products{totalProducts ? ` of ${totalProducts.toLocaleString()}` : ''}
+          </p>
+          {hasMore && (
+            <button
+              onClick={() => loadProducts(activeSupplier, currentPage + 1)}
+              disabled={loading}
+              className="rounded-lg border px-6 py-2 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50"
+            >
+              {loading ? 'Loading...' : 'Load More Products'}
+            </button>
+          )}
         </div>
       )}
     </div>

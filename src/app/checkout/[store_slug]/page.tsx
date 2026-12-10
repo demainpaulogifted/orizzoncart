@@ -161,7 +161,7 @@ export default function CheckoutPage() {
   }, [slug]);
 
   const changeQuantity = async (item: SharedCartItem, quantity: number) => {
-    const key = `${item.merchant_id}:${item.product_id}`;
+    const key = `${item.merchant_id}:${item.product_id}:${item.variant_id || ""}`;
     if (busyItems.includes(key)) return;
 
     setBusyItems((current) => [...current, key]);
@@ -169,8 +169,8 @@ export default function CheckoutPage() {
 
     try {
       const updated = quantity <= 0
-        ? await removeSharedCartItem(item.merchant_id, item.product_id)
-        : await updateSharedCartItem(item.merchant_id, item.product_id, Math.min(99, quantity));
+        ? await removeSharedCartItem(item.merchant_id, item.product_id, item.variant_id || "")
+        : await updateSharedCartItem(item.merchant_id, item.product_id, Math.min(99, quantity), item.variant_id || "");
       setCart(updated.filter((row) => row.merchant_slug === slug));
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not update your cart.";
@@ -276,6 +276,7 @@ export default function CheckoutPage() {
           store_slug: slug,
           items: cart.map((item) => ({
             product_id: item.product_id,
+            variant_id: item.variant_id || "",
             quantity: item.quantity,
           })),
           customer: { ...form, country: "Nigeria" },
@@ -424,7 +425,7 @@ export default function CheckoutPage() {
                 </div>
               ) : (
                 cart.map((item) => {
-                  const key = `${item.merchant_id}:${item.product_id}`;
+                  const key = `${item.merchant_id}:${item.product_id}:${item.variant_id || ""}`;
                   const imageUrl = getImageUrl(item.image);
                   const busy = busyItems.includes(key);
                   return (

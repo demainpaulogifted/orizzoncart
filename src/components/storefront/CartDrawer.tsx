@@ -86,7 +86,7 @@ export function CartDrawer({
     item: SharedCartItem,
     quantity: number
   ) => {
-    const key = `\( {item.merchant_id}: \){item.product_id}`;
+    const key = `${item.merchant_id}:${item.product_id}:${item.variant_id || ""}`;
     if (busyItems.includes(key)) return;
 
     setBusyItems((current) => [...current, key]);
@@ -94,11 +94,12 @@ export function CartDrawer({
     try {
       const updated =
         quantity <= 0
-          ? await removeSharedCartItem(item.merchant_id, item.product_id)
+          ? await removeSharedCartItem(item.merchant_id, item.product_id, item.variant_id || "")
           : await updateSharedCartItem(
               item.merchant_id,
               item.product_id,
-              Math.min(99, quantity)
+              Math.min(99, quantity),
+              item.variant_id || ""
             );
 
       setCart(updated.filter((row) => row.merchant_slug === slug));
@@ -163,7 +164,7 @@ export function CartDrawer({
             </div>
           ) : (
             cart.map((item) => {
-              const key = `\( {item.merchant_id}: \){item.product_id}`;
+              const key = `${item.merchant_id}:${item.product_id}:${item.variant_id || ""}`;
               const imageUrl = getImageUrl(item.image);
               const busy = busyItems.includes(key);
 
@@ -199,6 +200,11 @@ export function CartDrawer({
                     <p className="truncate text-sm font-bold text-gray-900">
                       {item.name}
                     </p>
+                    {item.variant_name && (
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        Variant: {item.variant_name}
+                      </p>
+                    )}
                     <p className="text-sm font-extrabold text-purple-700">
                       {formatCurrency(item.price, item.currency_code)}
                     </p>

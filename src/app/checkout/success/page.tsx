@@ -21,6 +21,8 @@ type OrderItem = {
   name: string;
   quantity: number;
   total: number;
+  variant_id?: string;
+  variant_name?: string;
 };
 
 type OrderInfo = {
@@ -163,10 +165,15 @@ function CheckoutSuccessContent() {
             continue;
           }
 
+          const orderedVariantId = String(
+            orderedItem.variant_id || ''
+          );
+
           const cartItem = cartItems.find(
             (item) =>
               item.merchant_slug === info.store_slug &&
-              String(item.product_id) === productId
+              String(item.product_id) === productId &&
+              String(item.variant_id || '') === orderedVariantId
           );
 
           if (!cartItem) continue;
@@ -179,13 +186,15 @@ function CheckoutSuccessContent() {
               await updateSharedCartItem(
                 cartItem.merchant_id,
                 cartItem.product_id,
-                remainingQuantity
+                remainingQuantity,
+                cartItem.variant_id || ''
               );
           } else {
             cartItems =
               await removeSharedCartItem(
                 cartItem.merchant_id,
-                cartItem.product_id
+                cartItem.product_id,
+                cartItem.variant_id || ''
               );
           }
         }

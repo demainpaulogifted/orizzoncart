@@ -3,6 +3,8 @@
 export interface SharedCartItem {
   id: string;
   product_id: string;
+  variant_id?: string;
+  variant_name?: string;
   merchant_id: string;
   merchant_name: string;
   merchant_slug: string;
@@ -52,34 +54,42 @@ export function getSharedCart(): Promise<SharedCartItem[]> {
 export function addSharedCartItem(
   slug: string,
   productId: string,
-  quantity = 1
+  quantity = 1,
+  variantId = "",
+  variantName = ""
 ): Promise<SharedCartItem[]> {
   return requestCart("POST", {
     slug,
     product_id: productId,
     quantity,
+    variant_id: variantId,
+    variant_name: variantName,
   });
 }
 
 export function updateSharedCartItem(
   merchantId: string,
   productId: string,
-  quantity: number
+  quantity: number,
+  variantId = ""
 ): Promise<SharedCartItem[]> {
   return requestCart("PATCH", {
     merchant_id: merchantId,
     product_id: productId,
+    variant_id: variantId,
     quantity,
   });
 }
 
 export function removeSharedCartItem(
   merchantId: string,
-  productId: string
+  productId: string,
+  variantId = ""
 ): Promise<SharedCartItem[]> {
   return requestCart("DELETE", {
     merchant_id: merchantId,
     product_id: productId,
+    variant_id: variantId,
   });
 }
 

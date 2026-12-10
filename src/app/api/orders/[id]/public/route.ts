@@ -31,6 +31,7 @@ export async function GET(
         product_name,
         quantity,
         total_price,
+        variant_data,
         products(
           is_digital,
           digital_file_url,
@@ -165,12 +166,18 @@ export async function GET(
     local_delivery_label:
       shippingAddress.local_delivery_label || null,
 
-    items: orderItems.map((item) => ({
-      product_id: item.product_id,
-      name: item.product_name,
-      quantity: item.quantity,
-      total: item.total_price,
-    })),
+    items: orderItems.map((item) => {
+      const variantData = item.variant_data || {};
+
+      return {
+        product_id: item.product_id,
+        name: item.product_name,
+        quantity: item.quantity,
+        total: item.total_price,
+        variant_id: variantData.variant_id || '',
+        variant_name: variantData.variant_name || '',
+      };
+    }),
 
     digital_files: digitalFiles,
   });

@@ -116,7 +116,7 @@ export default function MarketplaceCartPage() {
     item: SharedCartItem,
     quantity: number
   ) => {
-    const key = `${item.merchant_id}:${item.product_id}`;
+    const key = `${item.merchant_id}:${item.product_id}:${item.variant_id || ""}`;
 
     if (busyItems.includes(key)) return;
 
@@ -126,7 +126,8 @@ export default function MarketplaceCartPage() {
       const updatedItems = await updateSharedCartItem(
         item.merchant_id,
         item.product_id,
-        quantity
+        quantity,
+        item.variant_id || ""
       );
 
       setItems(updatedItems);
@@ -143,7 +144,7 @@ export default function MarketplaceCartPage() {
   };
 
   const removeItem = async (item: SharedCartItem) => {
-    const key = `${item.merchant_id}:${item.product_id}`;
+    const key = `${item.merchant_id}:${item.product_id}:${item.variant_id || ""}`;
 
     if (busyItems.includes(key)) return;
 
@@ -152,7 +153,8 @@ export default function MarketplaceCartPage() {
     try {
       const updatedItems = await removeSharedCartItem(
         item.merchant_id,
-        item.product_id
+        item.product_id,
+        item.variant_id || ""
       );
 
       setItems(updatedItems);
@@ -336,7 +338,7 @@ export default function MarketplaceCartPage() {
 
                   <div className="divide-y divide-gray-100">
                     {merchantCart.items.map((item) => {
-                      const key = `${item.merchant_id}:${item.product_id}`;
+                      const key = `${item.merchant_id}:${item.product_id}:${item.variant_id || ""}`;
                       const isBusy = busyItems.includes(key);
                       const imageUrl = getImageUrl(item.image);
 
@@ -365,6 +367,12 @@ export default function MarketplaceCartPage() {
                             <h3 className="line-clamp-2 text-xs font-semibold text-gray-900 sm:text-sm">
                               {item.name}
                             </h3>
+
+                            {item.variant_name && (
+                              <p className="mt-0.5 text-xs text-gray-500">
+                                Variant: {item.variant_name}
+                              </p>
+                            )}
 
                             <p className="mt-0.5 text-sm font-bold text-purple-700">
                               {formatNaira(item.price)}

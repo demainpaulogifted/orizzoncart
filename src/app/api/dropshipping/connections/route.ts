@@ -51,7 +51,14 @@ export async function POST(request: Request) {
     );
   }
 
-  const key = (apiKey || '').trim() || 'estimation-mode';
+  const key = typeof apiKey === 'string' ? apiKey.trim() : '';
+
+  if (supplier === 'cj' && (!key || key === 'estimation-mode')) {
+    return NextResponse.json(
+      { error: 'A valid CJ API key is required. Estimation mode cannot create a connected CJ account.' },
+      { status: 400 }
+    );
+  }
 
   const supabase = await createClient();
   const {
@@ -68,8 +75,8 @@ export async function POST(request: Request) {
     success: true as boolean,
     shopId: undefined as string | undefined,
     shopName: (merchant.store_name || merchant.business_name || 'Store') as string,
-    countryCode: 'NG',
-    currencyCode: 'NGN',
+    countryCode: String(merchant.country_code || 'NG').toUpperCase(),
+    currencyCode: String(merchant.currency_code || 'NGN').toUpperCase(),
     accessToken: undefined as string | undefined,
     refreshToken: undefined as string | undefined,
     tokenExpiresAt: null as string | null,
@@ -88,12 +95,20 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+
+    if (!result.accessToken) {
+      return NextResponse.json(
+        { error: 'CJ did not issue an API access token. The connection was not saved.' },
+        { status: 502 }
+      );
+    }
+
     connectResult = {
       success: true,
       shopId: result.shopId,
       shopName: result.shopName || connectResult.shopName,
-      countryCode: result.countryCode || 'NG',
-      currencyCode: result.currencyCode || 'NGN',
+      countryCode: result.countryCode || String(merchant.country_code || 'NG').toUpperCase(),
+      currencyCode: result.currencyCode || String(merchant.currency_code || 'NGN').toUpperCase(),
       accessToken: result.accessToken,
       refreshToken: result.refreshToken,
       tokenExpiresAt: result.tokenExpiresAt ?? null,

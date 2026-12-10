@@ -206,7 +206,7 @@ export async function POST(request: NextRequest) {
     const { data: products, error: productsError } = await supabase
       .from('products')
       .select(
-        'id, name, price, is_active, is_digital, supplier, supplier_product_id'
+        'id, name, price, is_active, is_digital, supplier, supplier_product_id, variants, stock, track_inventory, allow_backorders'
       )
       .in('id', productIds)
       .eq('merchant_id', merchant.id);
@@ -232,7 +232,12 @@ export async function POST(request: NextRequest) {
         (p: any) => p.id === item.product_id
       );
 
-      if (!product) continue;
+      if (!product) {
+        return NextResponse.json(
+          { error: 'A product in your cart is no longer available.' },
+          { status: 400 }
+        );
+      }
 
       const quantity = Number(item.quantity);
 
@@ -243,20 +248,90 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const price = Number(product.price);
+      const variants = Array.isArray(product.variants)
+        ? product.variants
+        : [];
+      const requestedVariantId = String(item.variant_id || '').trim();
 
-      if (!Number.isFinite(price) || price < 0) {
+      let selectedVariant: any = null;
+
+      if (variants.length > 0) {
+        if (!requestedVariantId) {
+          return NextResponse.json(
+            { error: `Please select an option for ${product.name}.` },
+            { status: 400 }
+          );
+        }
+
+        selectedVariant = variants.find((variant: any) =>
+          String(variant.id || '') === requestedVariantId ||
+          String(variant.vid || '') === requestedVariantId
+        );
+
+        if (!selectedVariant) {
+          return NextResponse.json(
+            { error: `The selected option for ${product.name} is unavailable.` },
+            { status: 400 }
+          );
+        }
+      } else if (requestedVariantId) {
+        return NextResponse.json(
+          { error: `The selected option for ${product.name} is invalid.` },
+          { status: 400 }
+        );
+      }
+
+      const price = Number(
+        selectedVariant?.sellingPrice ?? product.price
+      );
+
+      if (!Number.isFinite(price) || price <= 0) {
         return NextResponse.json(
           { error: 'Invalid product price.' },
           { status: 400 }
         );
       }
 
+      const tracksInventory = product.track_inventory !== false;
+      const allowsBackorders = product.allow_backorders === true;
+      const rawStock = selectedVariant
+        ? selectedVariant.inventory
+        : product.stock;
+      const availableStock = Number(rawStock);
+
+      if (
+        tracksInventory &&
+        !allowsBackorders &&
+        Number.isFinite(availableStock) &&
+        quantity > availableStock
+      ) {
+        return NextResponse.json(
+          {
+            error: `Only ${Math.max(0, availableStock)} unit(s) of ${selectedVariant?.name || product.name} are currently available.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const variantData = selectedVariant
+        ? {
+            variant_id: String(selectedVariant.id || selectedVariant.vid || ''),
+            variant_name: String(selectedVariant.name || item.variant_name || ''),
+            vid: String(selectedVariant.vid || selectedVariant.id || ''),
+            pid: String(selectedVariant.pid || ''),
+            sku: String(selectedVariant.sku || ''),
+          }
+        : {};
+
       subtotal += price * quantity;
 
       orderItems.push({
         product_id: product.id,
         product_name: product.name,
+        product_sku: selectedVariant?.sku
+          ? String(selectedVariant.sku)
+          : null,
+        variant_data: variantData,
         quantity,
         unit_price: price,
         total_price: price * quantity,
@@ -313,44 +388,12 @@ export async function POST(request: NextRequest) {
       (p: any) => p.supplier && p.supplier_product_id
     );
 
-    // Dropshipping shipping rates.
-    if (
-      hasDropshipItems &&
-      isStandardDelivery
-    ) {
-      try {
-        const shippingRes = await fetch(
-          `${process.env.NEXT_PUBLIC_APP_URL}/api/dropshipping/shipping-rate`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              merchantId: merchant.id,
-              items: orderItems,
-              country: customerCountry,
-            }),
-          }
-        );
-
-        const shippingData = await shippingRes.json();
-
-        if (shippingRes.ok) {
-          supplierShippingCost =
-            Number(shippingData.shipping_cost) || 0;
-        }
-      } catch (error) {
-        console.error(
-          'Failed to fetch supplier shipping rate:',
-          error
-        );
-      }
-    }
+    // Supplier freight is intentionally not estimated here.
+    // A verified CJ quote requires the selected variant VID and origin country.
+    // Keep supplierShippingCost at zero until that workflow is implemented.
 
     // Merchant-defined shipping zones.
     if (
-      !hasDropshipItems &&
       isStandardDelivery &&
       customer?.state
     ) {
@@ -404,15 +447,8 @@ export async function POST(request: NextRequest) {
       selectedShippingZone = null;
     }
 
-    // Supplier rates take precedence for dropshipping.
-    if (
-      hasDropshipItems &&
-      supplierShippingCost > 0 &&
-      isStandardDelivery
-    ) {
-      finalShippingCost = supplierShippingCost;
-      shippingMethodLabel = 'Supplier delivery';
-    }
+    // Merchant delivery fees remain customer-facing.
+    // Supplier freight is tracked separately only after a verified quote.
 
     const totalAmount =
       subtotal + finalShippingCost;

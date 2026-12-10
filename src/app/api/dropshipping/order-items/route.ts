@@ -39,13 +39,20 @@ export async function GET(request: Request) {
   // Fetch order items with product details
   const { data: items } = await admin
     .from('order_items')
-    .select('*, products(supplier_cost, supplier_shipping_cost)')
+    .select('*, products(supplier, supplier_cost, supplier_shipping_cost, currency_code, metadata)')
     .eq('order_id', orderId);
 
   const enriched = (items || []).map((item: any) => ({
     ...item,
     supplier_cost: item.products?.supplier_cost || 0,
     supplier_shipping_cost: item.products?.supplier_shipping_cost || 0,
+    supplier_cost_currency:
+      item.products?.metadata?.supplier_cost_currency ||
+      item.products?.currency_code ||
+      null,
+    supplier_shipping_verified:
+      item.products?.metadata?.supplier_shipping_verified === true,
+    supplier: item.products?.supplier || null,
   }));
 
   return NextResponse.json({ items: enriched });

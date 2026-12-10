@@ -43,6 +43,9 @@ export default function ProductDetailClient({
   isShowcaseMode = false,
 }: ProductDetailClientProps) {
   const [quantity, setQuantity] = useState(1);
+  const [selectedVariantId, setSelectedVariantId] = useState(() =>
+    String(product?.variants?.[0]?.id || product?.variants?.[0]?.vid || '')
+  );
   const [activeIndex, setActiveIndex] = useState(0);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [showShareMenu, setShowShareMenu] = useState(false);
@@ -55,6 +58,17 @@ export default function ProductDetailClient({
   const storeSlug = merchant?.store_slug || '';
   const productId = product?.id ? String(product.id) : '';
   const merchantId = merchant?.id ? String(merchant.id) : '';
+  const productVariants = Array.isArray(product?.variants) ? product.variants : [];
+  const selectedVariant = productVariants.find((variant: any) =>
+    String(variant?.id || variant?.vid || '') === selectedVariantId
+  ) || productVariants[0] || null;
+  const activeVariantId = selectedVariant
+    ? String(selectedVariant.id || selectedVariant.vid || '')
+    : '';
+  const currentPrice = selectedVariant &&
+    Number.isFinite(Number(selectedVariant.sellingPrice))
+      ? Number(selectedVariant.sellingPrice)
+      : Number(product.price || 0);
 
   const imageUrls: string[] = (() => {
     const raw = product.images;
@@ -82,7 +96,12 @@ export default function ProductDetailClient({
   const mainImage = imageUrls[activeIndex] || null;
 
   const isTrackable = product.track_inventory !== false;
-  const currentStock = isTrackable ? Number(product.stock || 0) : 999999;
+  const variantStock = selectedVariant
+    ? Number(selectedVariant.inventory ?? product.stock ?? 0)
+    : Number(product.stock || 0);
+  const currentStock = isTrackable
+    ? (Number.isFinite(variantStock) ? Math.max(0, variantStock) : 0)
+    : 999999;
   const isOutOfStock =
     isTrackable && currentStock <= 0 && !product.allow_backorders;
   const isLowStock = isTrackable && currentStock > 0 && currentStock <= 5;
@@ -105,10 +124,21 @@ export default function ProductDetailClient({
       return;
     }
 
+    if (productVariants.length && !activeVariantId) {
+      toast.error('Please select a product variant.');
+      return;
+    }
+
     setIsAddingToCart(true);
 
     try {
-      await addSharedCartItem(storeSlug, productId, quantity);
+      await addSharedCartItem(
+        storeSlug,
+        productId,
+        quantity,
+        activeVariantId,
+        String(selectedVariant?.name || selectedVariant?.nameen || '')
+      );
       toast.success('Added to your OrizzonCart! 🛒');
     } catch (error) {
       console.error('Add to shared cart failed:', error);
@@ -330,9 +360,48 @@ export default function ProductDetailClient({
                 {product.name}
               </h1>
 
+              {productVariants.length > 0 && (
+                <div className="mb-4">
+                  <label
+                    htmlFor="product-variant"
+                    className="block text-sm font-semibold text-gray-700 mb-2"
+                  >
+                    Select an option
+                  </label>
+                  <select
+                    id="product-variant"
+                    value={activeVariantId}
+                    onChange={(event) => {
+                      setSelectedVariantId(event.target.value);
+                      setQuantity(1);
+                    }}
+                    disabled={isAddingToCart}
+                    className="w-full max-w-md rounded-xl border-2 border-gray-200 bg-white px-4 py-3 text-gray-900 focus:border-purple-500 focus:outline-none"
+                  >
+                    {productVariants.map((variant: any, index: number) => {
+                      const id = String(variant?.id || variant?.vid || '');
+                      const name = String(
+                        variant?.name || variant?.nameen || `Option ${index + 1}`
+                      );
+                      const sku = variant?.sku ? ` · ${variant.sku}` : '';
+                      return (
+                        <option key={id || index} value={id}>
+                          {name}{sku}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  {selectedVariant?.sku && (
+                    <p className="mt-1 text-xs text-gray-500">
+                      SKU: {selectedVariant.sku}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-4 mb-4">
                 <div className="text-4xl font-black text-purple-700">
-                  {formatCurrency(product.price, merchant?.currency_code)}
+                  {formatCurrency(currentPrice, merchant?.currency_code)}
                 </div>
 
                 {isOutOfStock ? (
@@ -458,7 +527,7 @@ export default function ProductDetailClient({
                             d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"
                           />
                         </svg>
-                        Add to Cart - {formatCurrency(Number(product.price || 0) * quantity, merchant?.currency_code)}
+                        Add to Cart - {formatCurrency(currentPrice * quantity, merchant?.currency_code)}
                       </>
                     )}
                   </button>

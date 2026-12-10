@@ -123,8 +123,8 @@ export async function POST(request: Request) {
     ? body.countryCode.trim().toUpperCase()
     : '';
 
-  if (!supplier || !keyword) {
-    return NextResponse.json({ error: 'Supplier and keyword are required.' }, { status: 400 });
+  if (!supplier) {
+    return NextResponse.json({ error: 'A supplier is required.' }, { status: 400 });
   }
   if (supplier !== 'cj') {
     return NextResponse.json({ error: 'This supplier is not supported by this search route yet.' }, { status: 400 });
@@ -163,9 +163,9 @@ export async function POST(request: Request) {
   const params = new URLSearchParams({
     page: String(page),
     size: String(size),
-    keyWord: keyword,
     features: 'enable_description,enable_category,enable_video',
   });
+  if (keyword) params.set('keyWord', keyword);
   if (countryCode) params.set('countryCode', countryCode);
 
   let response: Response;
@@ -202,12 +202,19 @@ export async function POST(request: Request) {
     .map(normalizeProduct)
     .filter((product: any) => product.supplier_product_id && product.title);
 
+  const total = Number(
+    payload.data?.totalRecords ?? payload.data?.total ?? payload.data?.totalCount ?? products.length
+  );
+  const totalPages = Number(payload.data?.totalPages ?? 0);
+
   return NextResponse.json({
     products,
     source: 'cj-api-v2',
     page,
     size,
-    total: Number(payload.data?.total ?? payload.data?.totalCount ?? products.length),
-    hasMore: products.length === size,
+    total: Number.isFinite(total) ? total : products.length,
+    hasMore: Number.isFinite(totalPages) && totalPages > 0
+      ? page < totalPages
+      : products.length === size,
   });
 }
