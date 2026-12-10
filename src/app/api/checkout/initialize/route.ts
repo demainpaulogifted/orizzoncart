@@ -470,7 +470,7 @@ export async function POST(request: NextRequest) {
           selectedShippingZone.zone_name ||
           'Standard delivery';
       } else {
-        const legacyFlatFee = merchantCountry === 'NG' ? 2500 : 0;
+        const legacyFlatFee = merchantCountry === 'NG' ? null // Legacy 2500 wiped - merchant must configure : 0;
         const configuredFlatFee = Number(
           merchant.shipping_flat_fee ?? legacyFlatFee
         );
@@ -537,6 +537,12 @@ export async function POST(request: NextRequest) {
     // CREATE ORDER
     // ==========================================
 
+    
+    // Handover Section C: Reject checkout if merchant hasn't configured shipping
+    if (finalShippingCost === null || finalShippingCost === undefined || isNaN(finalShippingCost)) {
+      return NextResponse.json({ error: 'Merchant shipping not configured. Please contact store.' }, { status: 400 });
+    }
+    
     const { data: order, error: orderError } =
       await supabase
         .from('orders')
