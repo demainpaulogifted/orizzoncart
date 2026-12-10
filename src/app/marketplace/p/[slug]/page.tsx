@@ -64,9 +64,6 @@ export async function generateMetadata({
     .maybeSingle();
 
   if (!product) {
-  if (product && (product as any).merchants?.country_code !== countryCode) {
-    return notFound();
-  }
     return {
       title: 'Product not found | OrizzonCart Marketplace',
       robots: { index: false, follow: false },
@@ -140,7 +137,7 @@ export default async function MarketplaceProductPage({
 
   const { data: product } = await admin
     .from('products')
-    .select('id, name, slug, price, compare_at_price, description, images, merchant_id, is_active')
+    .select('id, name, slug, price, currency_code, compare_at_price, description, images, merchant_id, is_active')
     .eq('slug', slug)
     .eq('is_active', true)
     .eq('is_digital', false)
@@ -168,13 +165,14 @@ export default async function MarketplaceProductPage({
 
   const { data: more } = await admin
     .from('products')
-    .select('id, name, slug, price, images, merchants!inner(store_name, store_slug, is_on_marketplace)')
+    .select('id, name, slug, price, currency_code, images, merchants!inner(store_name, store_slug, is_on_marketplace, country_code)')
     .eq('is_active', true)
     .eq('merchants.is_on_marketplace', true)
     .eq('merchants.is_active', true)
     .eq('merchants.is_verified', true)
     .eq('merchants.payment_receiving_status', 'ACTIVE')
     .eq('merchants.merchant_type', 'physical')
+    .eq('merchants.country_code', countryCode)
     .eq('is_digital', false)
     .neq('id', product.id)
     .order('created_at', { ascending: false })
