@@ -1,3 +1,4 @@
+import { formatCurrency } from '@/lib/format-currency';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -61,6 +62,9 @@ export async function generateMetadata({
     .maybeSingle();
 
   if (!product) {
+  if (product && product.merchants?.country_code !== countryCode) {
+    return notFound();
+  }
     return {
       title: 'Product not found | OrizzonCart Marketplace',
       robots: { index: false, follow: false },
@@ -195,10 +199,10 @@ export default async function MarketplaceProductPage({
           <div className="p-4 space-y-3">
             <h1 className="text-xl font-extrabold text-gray-900">{product.name}</h1>
             <p className="text-2xl font-extrabold text-purple-700">
-              ₦{Number(product.price).toLocaleString()}
+              {formatCurrency(product.price, product.currency_code)}
               {product.compare_at_price && Number(product.compare_at_price) > Number(product.price) ? (
                 <span className="ml-2 text-sm text-gray-400 line-through font-medium">
-                  ₦{Number(product.compare_at_price).toLocaleString()}
+                  {formatCurrency(product.compare_at_price, product.currency_code)}
                 </span>
               ) : null}
             </p>
@@ -253,7 +257,7 @@ export default async function MarketplaceProductPage({
                   </div>
                   <div className="p-2 space-y-1">
                     <p className="text-xs font-medium line-clamp-2">{p.name}</p>
-                    <p className="text-sm font-extrabold text-purple-700">₦{Number(p.price).toLocaleString()}</p>
+                    <p className="text-sm font-extrabold text-purple-700">{formatCurrency(p.price, p.currency_code)}</p>
                     <p className="text-[10px] text-gray-400 truncate">🏪 {storeName}</p>
                   </div>
                 </Link>

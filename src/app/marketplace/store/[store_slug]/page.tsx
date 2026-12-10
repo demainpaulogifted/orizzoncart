@@ -1,3 +1,4 @@
+import { formatCurrency } from '@/lib/format-currency';
 import type { Metadata } from 'next';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import Link from 'next/link';
@@ -85,6 +86,10 @@ const { data: m } = await admin
 .eq('store_slug', store_slug)
 .maybeSingle();
 
+  if (m && m.country_code !== countryCode) {
+    return notFound();
+  }
+
 if (!m || !m.is_active) {
 return (
 <div className="min-h-screen bg-gray-50 p-6 pb-24 text-center text-gray-500">
@@ -115,7 +120,7 @@ let products: any[] = [];
 if (eligible) {
 const { data } = await admin
 .from('products')
-.select('id, name, slug, price, images')
+.select('id, name, slug, price, images, currency_code')
 .eq('merchant_id', m.id)
 .eq('is_active', true)
 .eq('is_digital', false)
@@ -279,7 +284,7 @@ return (
                 <div className="p-2">
                   <p className="text-xs font-medium line-clamp-1">{p.name}</p>
                   <p className="text-sm font-extrabold text-purple-700">
-                    ₦{Number(p.price).toLocaleString()}
+                    {formatCurrency(p.price, p.currency_code)}
                   </p>
                 </div>
               </Link>

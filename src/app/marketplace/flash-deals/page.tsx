@@ -1,3 +1,4 @@
+import { formatCurrency } from '@/lib/format-currency';
 import type { Metadata } from 'next';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import Link from 'next/link';
@@ -29,6 +30,7 @@ export default async function FlashDealsPage() {
     .eq('is_verified', true)
     .eq('is_active', true)
     .eq('merchant_type', 'physical');
+    .eq('country_code', countryCode)
 
   const merchantIds = (merchants || []).map((m) => m.id);
   const merchantMap = new Map((merchants || []).map((m) => [m.id, m]));
@@ -109,10 +111,10 @@ export default async function FlashDealsPage() {
                     <div className="p-2">
                       <p className="line-clamp-2 text-xs font-semibold text-gray-800">{p.name}</p>
                       <p className="mt-1 text-sm font-extrabold text-red-600">
-                        ₦{Number(p.flash_deal_price).toLocaleString()}
+                        {formatCurrency(p.flash_deal_price, p.currency_code)}
                       </p>
                       <p className="text-xs text-gray-400 line-through">
-                        ₦{Number(p.price).toLocaleString()}
+                        {formatCurrency(p.price, p.currency_code)}
                       </p>
                       {p.flash_deal_ends_at && (
                         <p className="mt-1 text-[10px] text-gray-500">

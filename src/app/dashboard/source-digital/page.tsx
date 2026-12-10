@@ -1,3 +1,4 @@
+import { formatCurrency } from "@/lib/format-currency";
 'use client';
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -164,8 +165,8 @@ export default function SourceDigitalPage() {
               
               <div className="p-2.5 flex flex-col gap-1.5 flex-1">
                 <div className="flex items-center justify-between">
-                  <p className="text-sm font-extrabold text-gray-900">₦{Number(p.suggested_price).toLocaleString()}</p>
-                  <p className="text-[9px] text-green-600 font-bold">earn ₦{Math.round(Number(p.suggested_price) * 0.6).toLocaleString()}</p>
+                  <p className="text-sm font-extrabold text-gray-900">{formatCurrency(Number(p.suggested_price), p.currency_code || "NGN")}</p>
+                  <p className="text-[9px] text-green-600 font-bold">earn {formatCurrency(Math.round(Number(p.suggested_price) * 0.6), p.currency_code || "NGN")}</p>
                 </div>
                 <button
                   onClick={() => source(p)}

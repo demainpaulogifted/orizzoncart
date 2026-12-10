@@ -1,3 +1,4 @@
+import { formatCurrency } from "@/lib/format-currency";
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import Link from 'next/link';
 
@@ -29,11 +30,11 @@ export default async function AdminOrdersPage() {
         </div>
         <div className="bg-white border rounded-xl p-4">
           <p className="text-xs text-gray-500 uppercase">Total GMV</p>
-          <p className="text-2xl font-extrabold">₦{totalGMV.toLocaleString()}</p>
+          <p className="text-2xl font-extrabold">{formatCurrency(totalGMV, "NGN")}</p>
         </div>
         <div className="bg-gradient-to-br from-yellow-50 to-amber-50 border border-amber-200 rounded-xl p-4">
           <p className="text-xs text-amber-700 uppercase font-bold">Platform Fee (5%)</p>
-          <p className="text-2xl font-extrabold text-amber-900">₦{platformFee.toLocaleString()}</p>
+          <p className="text-2xl font-extrabold text-amber-900">{formatCurrency(platformFee, "NGN")}</p>
         </div>
       </div>
 
@@ -47,8 +48,8 @@ export default async function AdminOrdersPage() {
                 <p className="text-[10px] text-gray-400">{new Date(o.created_at).toLocaleString()}</p>
               </div>
               <div className="text-right">
-                <p className="font-extrabold text-purple-700">₦{Number(o.total_amount).toLocaleString()}</p>
-                <p className="text-[10px] text-gray-400">₦{Math.round(Number(o.total_amount) * 0.05).toLocaleString()} fee</p>
+                <p className="font-extrabold text-purple-700">{formatCurrency(Number(o.total_amount), o.currency_code || "NGN")}</p>
+                <p className="text-[10px] text-gray-400">{formatCurrency(Math.round(Number(o.total_amount) * 0.05), o.currency_code || "NGN")} fee</p>
               </div>
             </div>
           ))}

@@ -1,3 +1,4 @@
+import { formatCurrency } from "@/lib/format-currency";
 function safe(value: any): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -69,7 +70,7 @@ export function buildReceiptHtml(o: any): string {
             ${safe(item.product_name)} × ${item.quantity}
           </td>
           <td style="padding:8px;border-bottom:1px solid #eee;text-align:right">
-            ₦${Number(item.total_price || 0).toLocaleString('en-NG')}
+            ${formatCurrency(Number(item.total_price || 0), o.currency_code)}
           </td>
         </tr>`
     )
@@ -97,7 +98,7 @@ ${safe(o.store_name || o.merchants?.store_name || 'OrizzonCart Store')}
 <div style="padding:24px">
 
 <p style="text-align:center;font-size:30px;font-weight:800;margin:0 0 16px">
-₦${Number(o.total_amount || 0).toLocaleString('en-NG')}
+${formatCurrency(Number(o.total_amount || 0), o.currency_code)}
 </p>
 
 <table style="width:100%;font-size:14px;border-collapse:collapse">
@@ -149,15 +150,15 @@ ${items}
 <table style="width:100%;font-size:14px;margin-top:12px">
 <tr>
 <td style="padding:4px 8px;color:#666">Subtotal</td>
-<td style="text-align:right">₦${Number(o.subtotal || 0).toLocaleString('en-NG')}</td>
+<td style="text-align:right">${formatCurrency(Number(o.subtotal || 0), o.currency_code)}</td>
 </tr>
 <tr>
 <td style="padding:4px 8px;color:#666">Delivery Fee</td>
-<td style="text-align:right">₦${shipping.fee.toLocaleString('en-NG')}</td>
+<td style="text-align:right">${formatCurrency(shipping.fee, o.currency_code)}</td>
 </tr>
 <tr>
 <td style="padding:4px 8px;font-weight:800">Total</td>
-<td style="text-align:right;font-weight:800">₦${Number(o.total_amount || 0).toLocaleString('en-NG')}</td>
+<td style="text-align:right;font-weight:800">${formatCurrency(Number(o.total_amount || 0), o.currency_code)}</td>
 </tr>
 </table>
 

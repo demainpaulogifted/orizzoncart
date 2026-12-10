@@ -9,6 +9,7 @@ import {
 
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { formatCurrency } from "@/lib/format-currency";
 
 import {
   getSharedCart,
@@ -364,7 +365,7 @@ function CheckoutSuccessContent() {
                 </span>
 
                 <span className="font-bold whitespace-nowrap">
-                  ₦{Number(item.total).toLocaleString('en-NG')}
+                  {formatCurrency(item.total, info.currency_code || "NGN")}
                 </span>
               </div>
             ))}
@@ -373,7 +374,7 @@ function CheckoutSuccessContent() {
               <span>Subtotal</span>
 
               <span className="font-bold">
-                ₦{Number(info.subtotal || 0).toLocaleString('en-NG')}
+                {formatCurrency(info.subtotal || 0, info.currency_code || "NGN")}
               </span>
             </div>
 
@@ -381,7 +382,7 @@ function CheckoutSuccessContent() {
               <span>Delivery Fee</span>
 
               <span className="font-bold">
-                ₦{Number(info.delivery_fee || 0).toLocaleString('en-NG')}
+                {formatCurrency(info.delivery_fee || 0, info.currency_code || "NGN")}
               </span>
             </div>
 
@@ -389,7 +390,7 @@ function CheckoutSuccessContent() {
               <span>Total</span>
 
               <span>
-                ₦{Number(info.total_amount).toLocaleString('en-NG')}
+                {formatCurrency(info.total_amount, info.currency_code || "NGN")}
               </span>
             </div>
           </div>

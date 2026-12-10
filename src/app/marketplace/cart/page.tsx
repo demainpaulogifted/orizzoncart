@@ -52,7 +52,7 @@ function getImageUrl(raw: unknown): string | null {
 }
 
 function formatNaira(value: number) {
-  return `₦${Number(value || 0).toLocaleString("en-NG")}`;
+  return formatCurrency(value, currencyCode);
 }
 
 function getStoreUrl(slug: string) {

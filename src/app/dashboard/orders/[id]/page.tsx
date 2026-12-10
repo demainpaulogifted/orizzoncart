@@ -1,3 +1,4 @@
+import { formatCurrency } from "@/lib/format-currency";
 'use client';
 
 import { useState, useEffect } from 'react';
@@ -119,7 +120,7 @@ export default function OrderDetailPage() {
   const action = NEXT_ACTION[order.status];
 
   const waLink = `https://wa.me/${(order.customer_phone || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-    `Hello ${order.customer_name}! 😊 Your order ${order.order_number} (₦${Number(order.total_amount).toLocaleString()}) is confirmed and being processed. Tracking: ${order.tracking_number}. We will update you when it's out for delivery. — ${order.merchants?.store_name || 'Our store'}`
+    `Hello ${order.customer_name}! 😊 Your order ${order.order_number} (${formatCurrency(Number(order.total_amount), order.currency_code || "NGN")}) is confirmed and being processed. Tracking: ${order.tracking_number}. We will update you when it's out for delivery. — ${order.merchants?.store_name || 'Our store'}`
   )}`;
 
   const digitalFiles = (order.order_items || [])

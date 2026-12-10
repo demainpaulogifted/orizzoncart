@@ -3,6 +3,7 @@ import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 import { insertShuffledFeedAds } from '@/lib/adsense-feed';
 import Link from 'next/link'
+import { formatCurrency } from '@/lib/format-currency';
 import { ProductCardAddButton } from '@/components/marketplace/ProductCardAddButton';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { THEMES } from '@/lib/themes';
@@ -121,7 +122,7 @@ export default async function ShopPage({
     const { data } = await admin
       .from('products')
       .select(
-        'id, name, slug, price, compare_at_price, images, category, merchant_id, created_at, description'
+        'id, name, slug, price, compare_at_price, images, category, merchant_id, created_at, description, currency_code'
       )
       .eq('is_active', true)
       .eq('is_digital', false)
@@ -259,7 +260,7 @@ export default async function ShopPage({
                       className="text-sm font-extrabold"
                       style={{ color: t.variables['--color-primary'] }}
                     >
-                      ₦{Number(p.price).toLocaleString()}
+                      {formatCurrency(p.price, p.currency_code)}
                     </p>
                     <ProductCardAddButton
                       productId={p.id}

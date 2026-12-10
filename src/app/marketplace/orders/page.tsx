@@ -1,3 +1,4 @@
+import { formatCurrency } from '@/lib/format-currency';
 import Link from 'next/link';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottomNav';
@@ -126,7 +127,7 @@ export default async function MyOrderPage({
 
                       <div className="flex items-center justify-between text-sm">
                         <span className="text-gray-500">{o.customer_name}</span>
-                        <span className="font-extrabold">₦{Number(o.total_amount).toLocaleString()}</span>
+                        <span className="font-extrabold">{formatCurrency(o.total_amount, o.currency_code)}</span>
                       </div>
 
                       {(o as any).tracking_number ? (
