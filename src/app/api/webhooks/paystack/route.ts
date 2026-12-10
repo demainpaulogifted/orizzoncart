@@ -430,6 +430,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // PROVIDER ISOLATION: Paystack events must never settle Flutterwave/PayPal orders.
+    if ((order.payment_provider || 'paystack') !== 'paystack') {
+      return NextResponse.json({ error: 'Provider mismatch rejected.' }, { status: 409 });
+    }
+
+    // Idempotency ledger: one settlement per Paystack transaction id, ever.
+    const paystackEventKey = `webhook:${event.data?.id ?? reference}`;
+    const { error: dedupeError } = await admin.from('payment_events').insert({
+      provider: 'paystack', event_key: paystackEventKey, order_id: order.id, reference,
+    });
+    if (dedupeError) {
+      if ((dedupeError as any).code === '23505') {
+        return NextResponse.json({ message: 'Already processed' }, { status: 200 });
+      }
+      throw dedupeError;
+    }
+
     // Only one webhook delivery can change the order from unpaid to paid.
     const { data: updatedOrder, error: orderUpdateError } = await admin
       .from('orders')

@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
 
     const { data: order, error: orderError } = await supabase
       .from('orders')
-      .select('id, merchant_id, total_amount, currency, payment_intent_id, payment_status')
+      .select('id, merchant_id, total_amount, currency, payment_intent_id, payment_status, payment_provider')
       .eq('id', orderId)
       .maybeSingle();
 
@@ -42,6 +42,10 @@ export async function POST(request: NextRequest) {
 
     if (order.payment_intent_id !== reference) {
       return NextResponse.json({ error: 'Payment reference mismatch' }, { status: 400 });
+    }
+
+    if ((order.payment_provider || 'paystack') !== 'paystack') {
+      return NextResponse.json({ error: 'Provider mismatch rejected.' }, { status: 409 });
     }
 
     const { data: merchant, error: merchantError } = await supabase

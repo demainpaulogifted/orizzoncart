@@ -8,6 +8,9 @@ import {
   getShippingZoneForState,
   getShippingZoneFee,
 } from '@/lib/shipping-utils';
+import { resolveMerchantProvider, validateProviderSupport } from '@/lib/payments/provider-capabilities';
+import { initializeFlutterwavePayment } from '@/lib/payments/flutterwave-engine';
+import { getPayPalToken, createPayPalOrder, type PayPalEnv } from '@/lib/payments/paypal-engine';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,6 +47,7 @@ export async function POST(request: NextRequest) {
         paystack_subaccount_code,
         split_code_platform,
         payout_method,
+        preferred_gateway,
         shipping_flat_fee
       `)
       .eq('store_slug', store_slug)
@@ -59,12 +63,19 @@ export async function POST(request: NextRequest) {
     const marketplaceCountry = await getMarketplaceCountryCode();
 
     const merchantCountry = String(
-      merchant.country_code || 'NG'
+      merchant.country_code || ''
     ).toUpperCase();
 
     const currencyCode = String(
-      merchant.currency_code || 'NGN'
+      merchant.currency_code || ''
     ).toUpperCase();
+
+    if (!merchantCountry || !currencyCode) {
+      return NextResponse.json(
+        { error: 'This store has not configured its country and currency.' },
+        { status: 400 }
+      );
+    }
 
     if (merchantCountry !== marketplaceCountry) {
       return NextResponse.json(
@@ -76,15 +87,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (merchantCountry !== 'NG' || currencyCode !== 'NGN') {
-      return NextResponse.json(
-        {
-          error:
-            'Online payment is not yet enabled for this country and currency. Please contact the seller for an available payment option.',
-        },
-        { status: 400 }
-      );
-    }
+    // [mp] NG-only gate removed; provider capabilities validated below.
 
     const expired =
       merchant.maintenance_expires_at &&
@@ -108,20 +111,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Retrieve the merchant's encrypted Paystack credentials.
-    const { data: credential, error: credentialError } =
-      await supabase
-        .from('merchant_payment_credentials')
-        .select(
-          'client_id, environment, secret_ciphertext, secret_iv, secret_auth_tag'
-        )
-        .eq('merchant_id', merchant.id)
-        .eq('provider', 'paystack')
-        .maybeSingle();
+    // [mp-resolution] Load this merchant's encrypted credentials for every provider.
+    const { data: creds, error: credsError } = await supabase
+      .from('merchant_payment_credentials')
+      .select(
+        'provider, client_id, environment, secret_ciphertext, secret_iv, secret_auth_tag'
+      )
+      .eq('merchant_id', merchant.id);
 
-    if (credentialError) throw credentialError;
+    if (credsError) throw credsError;
 
-    const hasOwnPaystack = Boolean(credential);
+    const credFor = (p: string) =>
+      (creds || []).find((c: any) => c.provider === p) || null;
 
     const hasBank = Boolean(
       merchant.bank_name && merchant.account_number
@@ -129,67 +130,73 @@ export async function POST(request: NextRequest) {
 
     const platformKey =
       process.env.ORIZZONCART_PAY_SECRET_KEY ||
-      process.env.PLATFORM_PAYSTACK_SECRET_KEY;
+      process.env.PLATFORM_PAYSTACK_SECRET_KEY ||
+      null;
 
-    const method =
-      merchant.payout_method ||
-      (hasOwnPaystack
-        ? 'own_keys'
-        : hasBank
-          ? 'orizzonpay'
-          : null);
+    const resolved = resolveMerchantProvider({
+      preferred_gateway: merchant.preferred_gateway,
+      payout_method: merchant.payout_method,
+      country_code: merchantCountry,
+      currency_code: currencyCode,
+      hasPaystackCredentials: Boolean(credFor('paystack')),
+      hasFlutterwaveCredentials: Boolean(credFor('flutterwave')),
+      hasPaypalCredentials: Boolean(credFor('paypal')),
+      hasBank,
+      platformPaystackAvailable: Boolean(platformKey),
+    });
+
+    if ('error' in resolved) {
+      return NextResponse.json({ error: resolved.error }, { status: 400 });
+    }
+
+    const { provider, arrangement } = resolved;
+
+    const support = validateProviderSupport(
+      provider,
+      merchantCountry,
+      currencyCode
+    );
+    if (!support.ok) {
+      return NextResponse.json({ error: support.reason }, { status: 400 });
+    }
+
+    const credential = credFor(provider);
 
     let secretKey: string | null = null;
     let splitCode: string | null = null;
 
-    if (method === 'own_keys') {
-      if (!credential) {
+    if (provider === 'paystack') {
+      if (arrangement === 'own_keys') {
+        if (!credential) {
+          return NextResponse.json(
+            {
+              error:
+                'Your Paystack account is not configured. Please reconnect your Paystack credentials in Payment Settings.',
+            },
+            { status: 400 }
+          );
+        }
+        if (
+          credential.environment !== 'live' &&
+          credential.environment !== 'sandbox'
+        ) {
+          return NextResponse.json(
+            { error: 'Invalid Paystack credential environment.' },
+            { status: 400 }
+          );
+        }
+        secretKey = decryptMerchantSecret(credential);
+      } else {
+        const enriched = await ensureOrizzonPay(merchant);
+        secretKey = platformKey;
+        splitCode = enriched.split_code_platform || null;
+      }
+      if (!secretKey) {
         return NextResponse.json(
-          {
-            error:
-              'Your Paystack account is not configured. Please reconnect your Paystack credentials in Payment Settings.',
-          },
-          { status: 400 }
+          { error: 'Payment gateway not configured.' },
+          { status: 500 }
         );
       }
-
-      if (
-        credential.environment !== 'live' &&
-        credential.environment !== 'sandbox'
-      ) {
-        return NextResponse.json(
-          { error: 'Invalid Paystack credential environment.' },
-          { status: 400 }
-        );
-      }
-
-      secretKey = decryptMerchantSecret({
-        secret_ciphertext: credential.secret_ciphertext,
-        secret_iv: credential.secret_iv,
-        secret_auth_tag: credential.secret_auth_tag,
-      });
-
-      splitCode = null;
-    } else if (hasBank && platformKey) {
-      const enriched = await ensureOrizzonPay(merchant);
-
-      secretKey = platformKey;
-      splitCode = enriched.split_code_platform || null;
-    } else {
-      return NextResponse.json(
-        {
-          error:
-            'No supported payment method is configured for this store.',
-        },
-        { status: 400 }
-      );
-    }
-
-    if (!secretKey) {
-      return NextResponse.json(
-        { error: 'Payment gateway not configured.' },
-        { status: 500 }
-      );
     }
 
     const productIds = (items || [])
@@ -564,6 +571,13 @@ export async function POST(request: NextRequest) {
 
           payment_status: 'pending',
 
+          payment_provider: provider,
+
+          payment_environment:
+            arrangement === 'orizzonpay'
+              ? 'live'
+              : credential?.environment || null,
+
           shipping_address: shippingAddress,
 
           tracking_number: `TRK-${Math.random()
@@ -650,6 +664,16 @@ export async function POST(request: NextRequest) {
     // INITIALIZE PAYSTACK
     // ==========================================
 
+    const failOrder = async () => {
+      await supabase
+        .from('orders')
+        .update({ payment_status: 'failed', status: 'cancelled' })
+        .eq('id', order.id)
+        .eq('payment_status', 'pending');
+    };
+
+    // [mp-init]
+    if (provider === 'paystack') {
     let paystackRes = await fetch(
       'https://api.paystack.co/transaction/initialize',
       {
@@ -747,6 +771,94 @@ export async function POST(request: NextRequest) {
 
       reference,
     });
+    }
+
+    if (provider === 'flutterwave') {
+      if (!credential) {
+        await failOrder();
+        return NextResponse.json(
+          { error: 'Your Flutterwave account is not configured.' },
+          { status: 400 }
+        );
+      }
+      const fwSecret = decryptMerchantSecret(credential);
+      const verifyUrl =
+        `${appUrl}/api/checkout/verify?order=${encodeURIComponent(order.id)}` +
+        `&tx_ref=${encodeURIComponent(reference)}`;
+      try {
+        const { link } = await initializeFlutterwavePayment(fwSecret, {
+          tx_ref: reference,
+          amount: totalAmount,
+          currency: currencyCode,
+          redirect_url: verifyUrl,
+          customer: {
+            email: customer?.email || 'customer@orizzoncart.com.ng',
+            name: customer?.name || 'Customer',
+          },
+          meta: {
+            order_id: order.id,
+            merchant_id: merchant.id,
+            type: 'customer_order',
+          },
+        });
+        return NextResponse.json({
+          authorization_url: link,
+          order_id: order.id,
+          reference,
+          provider,
+        });
+      } catch (fwError: any) {
+        await failOrder();
+        throw fwError;
+      }
+    }
+
+    if (provider === 'paypal') {
+      if (!credential) {
+        await failOrder();
+        return NextResponse.json(
+          { error: 'Your PayPal account is not configured.' },
+          { status: 400 }
+        );
+      }
+      const ppSecret = decryptMerchantSecret(credential);
+      const ppEnv = (credential.environment === 'live' ? 'live' : 'sandbox') as PayPalEnv;
+      const ppToken = await getPayPalToken(credential.client_id, ppSecret, ppEnv);
+      const returnUrl =
+        `${appUrl}/api/checkout/paypal/capture?reference=${encodeURIComponent(reference)}`;
+      const cancelUrl =
+        `${appUrl}/checkout/${encodeURIComponent(merchant.store_slug)}?payment=cancelled`;
+      try {
+        const { id, approvalUrl } = await createPayPalOrder(ppToken, ppEnv, {
+          reference,
+          orderId: order.id,
+          amount: totalAmount,
+          currency: currencyCode,
+          returnUrl,
+          cancelUrl,
+        });
+        await supabase
+          .from('orders')
+          .update({ provider_transaction_id: id })
+          .eq('id', order.id);
+        return NextResponse.json({
+          authorization_url: approvalUrl,
+          approval_url: approvalUrl,
+          order_id: order.id,
+          reference,
+          provider,
+        });
+      } catch (ppError: any) {
+        await failOrder();
+        throw ppError;
+      }
+    }
+
+    return NextResponse.json(
+      { error: 'Unsupported payment provider.' },
+      { status: 400 }
+    );
+
   } catch (error: any) {
     console.error(
       'Checkout error:',

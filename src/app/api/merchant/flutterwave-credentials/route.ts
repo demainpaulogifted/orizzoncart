@@ -19,7 +19,7 @@ async function getActiveMerchant(request: NextRequest) {
   const admin = createAdminClient();
   const { data: merchants, error } = await admin
     .from('merchants')
-    .select('id, country_code, currency_code, preferred_gateway, payout_method')
+    .select('id, country_code, currency_code, preferred_gateway, payout_method, payment_receiving_status')
     .eq('user_id', user.id);
 
   if (error) throw error;
@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
 
     const { data, error } = await admin
       .from('merchant_payment_credentials')
-      .select('environment, last_verified_at')
+      .select('environment, last_verified_at, webhook_secret_ciphertext')
       .eq('merchant_id', merchant.id)
       .eq('provider', 'flutterwave')
       .maybeSingle();
@@ -63,6 +63,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       configured: Boolean(data),
+      webhook_configured: Boolean(data?.webhook_secret_ciphertext),
       environment: data?.environment || null,
       last_verified_at: data?.last_verified_at || null,
       preferred_gateway: merchant.preferred_gateway || null,
@@ -91,6 +92,8 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
 
     const secretKey = String(body.secret_key || '').trim();
+    const publicKey = String(body.public_key || '').trim();
+    const webhookSecret = String(body.webhook_secret || '').trim();
     const currency = String(merchant.currency_code || 'USD').toUpperCase();
 
     if (!secretKey || secretKey.length < 20) {
@@ -108,6 +111,19 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json(
         { error: 'The key must be a Flutterwave Secret Key, not a public key.' },
+        { status: 400 }
+      );
+    }
+
+    if (publicKey && !/^FLWPUBK(_TEST)?-[A-Za-z0-9]+-X$/i.test(publicKey)) {
+      return NextResponse.json(
+        { error: 'Invalid Flutterwave public key format.' },
+        { status: 400 }
+      );
+    }
+    if (webhookSecret.length < 16 || webhookSecret.length > 200) {
+      return NextResponse.json(
+        { error: 'Set a webhook secret hash of 16-200 characters and enter the SAME hash in your Flutterwave dashboard webhook settings.' },
         { status: 400 }
       );
     }
@@ -142,6 +158,7 @@ export async function POST(request: NextRequest) {
     }
 
     const encrypted = encryptMerchantSecret(secretKey);
+    const webhookEncrypted = encryptMerchantSecret(webhookSecret);
 
     const { error: credentialError } = await admin
       .from('merchant_payment_credentials')
@@ -150,10 +167,13 @@ export async function POST(request: NextRequest) {
           merchant_id: merchant.id,
           provider: 'flutterwave',
           environment,
-          client_id: '',
+          client_id: publicKey,
           secret_ciphertext: encrypted.secret_ciphertext,
           secret_iv: encrypted.secret_iv,
           secret_auth_tag: encrypted.secret_auth_tag,
+          webhook_secret_ciphertext: webhookEncrypted.secret_ciphertext,
+          webhook_secret_iv: webhookEncrypted.secret_iv,
+          webhook_secret_auth_tag: webhookEncrypted.secret_auth_tag,
           last_verified_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         },
@@ -162,12 +182,18 @@ export async function POST(request: NextRequest) {
 
     if (credentialError) throw credentialError;
 
+    const merchantUpdate: Record<string, any> = {
+      preferred_gateway: 'flutterwave',
+      payout_method: 'own_keys',
+    };
+    if (merchant.payment_receiving_status === 'PENDING_KEYS') {
+      merchantUpdate.payment_receiving_status = 'ACTIVE';
+      merchantUpdate.cart_status = 'ENABLED';
+      merchantUpdate.checkout_status = 'ENABLED';
+    }
     const { error: merchantError } = await admin
       .from('merchants')
-      .update({
-        preferred_gateway: 'flutterwave',
-        payout_method: 'own_keys',
-      })
+      .update(merchantUpdate)
       .eq('id', merchant.id);
 
     if (merchantError) throw merchantError;
