@@ -471,14 +471,24 @@ export async function POST(request: NextRequest) {
           'Standard delivery';
       } else {
         const legacyFlatFee = merchantCountry === 'NG' ? null : 0;
-        const configuredFlatFee = Number(
-          merchant.shipping_flat_fee ?? legacyFlatFee
-        );
 
-        finalShippingCost =
-          Number.isFinite(configuredFlatFee) && configuredFlatFee >= 0
-            ? configuredFlatFee
-            : legacyFlatFee;
+        const configuredFlatFee =
+          merchant.shipping_flat_fee == null
+            ? legacyFlatFee
+            : Number(merchant.shipping_flat_fee);
+
+        if (
+          configuredFlatFee === null ||
+          !Number.isFinite(configuredFlatFee) ||
+          configuredFlatFee < 0
+        ) {
+          return NextResponse.json(
+            { error: 'Merchant shipping not configured. Please contact store.' },
+            { status: 400 }
+          );
+        }
+
+        finalShippingCost = configuredFlatFee;
       }
     }
 
