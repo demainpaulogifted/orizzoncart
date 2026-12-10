@@ -470,7 +470,7 @@ export async function POST(request: NextRequest) {
           selectedShippingZone.zone_name ||
           'Standard delivery';
       } else {
-        const legacyFlatFee = merchantCountry === 'NG' ? null // Legacy 2500 wiped - merchant must configure : 0;
+        const legacyFlatFee = merchantCountry === 'NG' ? null : 0;
         const configuredFlatFee = Number(
           merchant.shipping_flat_fee ?? legacyFlatFee
         );

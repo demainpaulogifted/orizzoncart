@@ -73,7 +73,7 @@ export async function GET(request: NextRequest) {
 
   const countryCode = String(merchant.country_code || 'NG').toUpperCase();
   const currencyCode = String(merchant.currency_code || 'NGN').toUpperCase();
-  const legacyFlatFee = merchant.shipping_flat_fee ?? (countryCode === 'NG' ? null // Legacy 2500 wiped - merchant must configure : 0);
+  const legacyFlatFee = merchant.shipping_flat_fee ?? (countryCode === 'NG' ? null : 0);
 
   return NextResponse.json({
     store: {
