@@ -1,4 +1,3 @@
-
 'use client';
 
 import { useState, useEffect } from 'react';
@@ -718,7 +717,7 @@ export default function DashboardHome() {
                 </span>
 
                 <p className="mt-2 truncate text-lg font-extrabold tracking-tight text-slate-900">
-                  {formatCurrency(Number(stats.revenue || 0))}
+                  {formatCurrency(Number(stats.revenue || 0), merchant.currency_code || 'NGN')}
                 </p>
 
                 <p className="text-xs font-medium text-slate-500">
@@ -753,7 +752,7 @@ export default function DashboardHome() {
                   {Number(stats.today_orders || 0)} orders
                 </p>
                 <p className="mt-1 text-sm font-semibold text-purple-700">
-                  {formatCurrency(Number(stats.today_revenue || 0))}
+                  {formatCurrency(Number(stats.today_revenue || 0), merchant.currency_code || 'NGN')}
                 </p>
               </div>
 
@@ -765,7 +764,7 @@ export default function DashboardHome() {
                   {Number(stats.week_orders || 0)} orders
                 </p>
                 <p className="mt-1 text-sm font-semibold text-purple-700">
-                  {formatCurrency(Number(stats.week_revenue || 0))}
+                  {formatCurrency(Number(stats.week_revenue || 0), merchant.currency_code || 'NGN')}
                 </p>
               </div>
 
@@ -777,7 +776,7 @@ export default function DashboardHome() {
                   {Number(stats.month_orders || 0)} orders
                 </p>
                 <p className="mt-1 text-sm font-semibold text-purple-700">
-                  {formatCurrency(Number(stats.month_revenue || 0))}
+                  {formatCurrency(Number(stats.month_revenue || 0), merchant.currency_code || 'NGN')}
                 </p>
               </div>
             </div>
