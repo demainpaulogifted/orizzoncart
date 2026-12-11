@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { decryptMerchantSecret } from '@/lib/payments/merchant-credentials';
-import { sendOrderAlert } from '@/lib/notify';
+import { markOrderPaid } from '@/lib/payments/settlement';
 import { attributeStoreActivation } from '@/lib/invite';
 
 const DAYS: Record<string, number> = {
@@ -435,82 +435,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Provider mismatch rejected.' }, { status: 409 });
     }
 
-    // Idempotency ledger: one settlement per Paystack transaction id, ever.
-    const paystackEventKey = `webhook:${event.data?.id ?? reference}`;
-    const { error: dedupeError } = await admin.from('payment_events').insert({
-      provider: 'paystack', event_key: paystackEventKey, order_id: order.id, reference,
+    // One authoritative, idempotent settlement path for ALL providers.
+    const settled = await markOrderPaid(admin, order as any, {
+      provider: 'paystack',
+      eventKey: `webhook:${event.data?.id ?? reference}`,
+      providerTransactionId: String(event.data?.id ?? ''),
     });
-    if (dedupeError) {
-      if ((dedupeError as any).code === '23505') {
-        return NextResponse.json({ message: 'Already processed' }, { status: 200 });
-      }
-      throw dedupeError;
-    }
-
-    // Only one webhook delivery can change the order from unpaid to paid.
-    const { data: updatedOrder, error: orderUpdateError } = await admin
-      .from('orders')
-      .update({
-        payment_status: 'paid',
-        status: 'processing',
-        payment_method: 'paystack',
-      })
-      .eq('id', order.id)
-      .neq('payment_status', 'paid')
-      .select('id')
-      .maybeSingle();
-
-    if (orderUpdateError) throw orderUpdateError;
-
-    if (!updatedOrder) {
-      return NextResponse.json(
-        { message: 'Already processed' },
-        { status: 200 }
-      );
-    }
-
-    // DROPSHIPPING AUTO-FULFILLMENT
-    const { data: dropshipOrder } = await admin
-      .from('orders')
-      .select('has_dropship_products, auto_fulfill_enabled')
-      .eq('id', order.id)
-      .single();
-
-    if (
-      dropshipOrder?.has_dropship_products &&
-      dropshipOrder?.auto_fulfill_enabled !== false
-    ) {
-      const appUrl =
-        process.env.NEXT_PUBLIC_APP_URL ||
-        'https://marketplace.orizzoncart.com.ng';
-
-      fetch(`${appUrl}/api/dropshipping/fulfill`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(process.env.CRON_SECRET ? { Authorization: `Bearer ${process.env.CRON_SECRET}` } : {}) },
-        body: JSON.stringify({ orderId: order.id }),
-      }).catch((error) =>
-        console.error('Auto-fulfillment failed:', error)
-      );
-    }
-
-    const { data: items } = await admin
-      .from('order_items')
-      .select('product_name, quantity')
-      .eq('order_id', order.id);
-
-    const itemList = (items || [])
-      .map(
-        (item: any) =>
-          `${item.product_name} x${item.quantity}`
-      )
-      .join(', ');
-
-    sendOrderAlert(order.merchant_id, order, itemList).catch(
-      (error) => console.error('Order notification failed:', error)
-    );
 
     return NextResponse.json(
-      { message: 'Processed' },
+      { message: settled.alreadyProcessed ? 'Already processed' : 'Processed' },
       { status: 200 }
     );
   } catch (error) {
