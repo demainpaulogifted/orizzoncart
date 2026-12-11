@@ -102,6 +102,10 @@ export default function DropshippingOrdersPage() {
             const canForward = order.payment_status === 'paid' && ['pending', 'awaiting_supplier_quote', 'failed'].includes(status);
             const canApprove = status === 'awaiting_payment_approval' || (status === 'submitted' && !order.supplier_paid);
             const canSync = !!order.supplier_order_id;
+            // A paid order still at 'pending' is awaiting CJ submission, not customer payment.
+            const statusLabel = status === 'pending' && order.payment_status === 'paid'
+              ? 'Awaiting CJ submission'
+              : (STATUS_LABELS[status] || status.replace(/_/g, ' '));
             return (
               <div key={order.id} className="bg-white border rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -110,7 +114,7 @@ export default function DropshippingOrdersPage() {
                     <p className="text-xs text-gray-500">{new Date(order.created_at).toLocaleString()} • {order.customer_name}</p>
                   </div>
                   <span className={`px-3 py-1 rounded-full text-xs font-bold ${statusColors[status] || 'bg-gray-100 text-gray-800'}`}>
-                    {(STATUS_LABELS[status] || status.replace(/_/g, ' ')).toUpperCase()}
+                    {statusLabel.toUpperCase()}
                   </span>
                 </div>
 
