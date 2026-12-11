@@ -1,6 +1,7 @@
 /**
  * Verified CJ freight quotations (API 2.0 freightCalculate, Tip fallback).
  * Never invents shipping. Origins come from CJ verified warehouse inventory.
+ * Quote persistence is now RELIABLE: a failed insert is an error, not a null id.
  */
 import { getCJAccessToken, cjRequest, fetchCjInventory } from '@/lib/dropshipping/cj/server';
 import { getExchangeRateSnapshot, convertUsd, round2, type FxSnapshot } from '@/lib/currency/exchange-rate';
@@ -47,6 +48,7 @@ export function normalizeTipOptions(data: any, origin: string): FreightOption[] 
   }).filter((o): o is FreightOption => !!o).sort((a, b) => a.totalUSD - b.totalUSD);
 }
 
+/** Kept for legacy fulfilment fallback ONLY. Customer checkout must never auto-select. */
 export function selectShippingOption(options: FreightOption[], preferredMethod?: string | null, preferredOrigin?: string | null): FreightOption | null {
   if (!options?.length) return null;
   if (preferredMethod) {
@@ -68,8 +70,8 @@ export async function quoteCjShipping(admin: any, input: {
   merchantId: string; storeCurrency: string;
   items: Array<{ vid: string; quantity: number; product_id?: string }>;
   destination: { countryCode: string; province?: string; zip?: string; houseNumber?: string };
-  origins?: string[];
-}): Promise<{ options: FreightOption[]; fx: FxSnapshot | null; quotedAt: string; expiresAt: string; quoteId: string | null; destination: any; origins: string[] }> {
+  origins?: string[]; orderId?: string | null;
+}): Promise<{ options: FreightOption[]; fx: FxSnapshot | null; quotedAt: string; expiresAt: string; quoteId: string; destination: any; origins: string[] }> {
   if (!/^[A-Z]{2}$/.test(String(input.destination?.countryCode || '').toUpperCase())) throw new FreightError('INVALID_DESTINATION', 'A valid destination country code is required.');
   if (!input.items?.length || input.items.some((i) => !i.vid || !Number.isInteger(i.quantity) || i.quantity < 1)) throw new FreightError('INVALID_ITEMS', 'CJ variant IDs and quantities are required for a freight quote.');
 
@@ -106,7 +108,6 @@ export async function quoteCjShipping(admin: any, input: {
   }
 
   if (!options.length) {
-    // Tip fallback only when CJ has verified weight data for these variants.
     try {
       const productIds = [...new Set(input.items.map((i) => i.product_id).filter(Boolean))];
       const { data: products } = productIds.length ? await admin.from('products').select('id, variants, metadata').in('id', productIds).eq('merchant_id', input.merchantId) : { data: [] as any[] };
@@ -133,16 +134,19 @@ export async function quoteCjShipping(admin: any, input: {
   const fx = await getExchangeRateSnapshot(admin, input.storeCurrency);
   const quotedAt = new Date().toISOString();
   const expiresAt = quoteExpiresAt(6);
-  let quoteId: string | null = null;
-  try {
-    const { data } = await admin.from('dropshipping_shipping_quotes').insert({
-      merchant_id: input.merchantId, destination: input.destination, origins,
-      options, fx, freight_usd: options[0].totalUSD, quoted_at: quotedAt, expires_at: expiresAt,
-    }).select('id').single();
-    quoteId = data?.id || null;
-  } catch { /* table may not exist pre-migration */ }
 
-  return { options, fx, quotedAt, expiresAt, quoteId, destination: input.destination, origins };
+  // Reliable persistence: a quote that cannot be saved must not be presented as quotable.
+  const { data: saved, error: insertError } = await admin.from('dropshipping_shipping_quotes').insert({
+    merchant_id: input.merchantId, order_id: input.orderId || null,
+    destination: input.destination, origins, options,
+    items: input.items.map((i) => ({ vid: i.vid, quantity: i.quantity, product_id: i.product_id || null })),
+    fx, freight_usd: options[0].totalUSD, quoted_at: quotedAt, expires_at: expiresAt,
+  }).select('id').single();
+  if (insertError || !saved?.id) {
+    throw new FreightError('QUOTE_PERSIST_FAILED', 'The shipping quote could not be recorded. Please try again.');
+  }
+
+  return { options, fx, quotedAt, expiresAt, quoteId: String(saved.id), destination: input.destination, origins };
 }
 
 export function convertedFreight(option: FreightOption, fx: FxSnapshot | null): number | null {
