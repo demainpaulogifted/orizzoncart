@@ -76,7 +76,7 @@ export default function OrdersPage() {
                     <td className="px-4 py-4">
                       <p className="font-bold">{order.order_items?.length || 0} items</p>
                     </td>
-                    <td className="px-4 py-4 font-bold">{formatCurrency(order.total_amount)}</td>
+                    <td className="px-4 py-4 font-bold">{formatCurrency(order.total_amount, order.currency_code || order.currency || 'NGN')}</td>
                     <td className="px-4 py-4">
                       <span className={`px-2 py-1 rounded-full text-xs font-bold ${
                         order.payment_status === 'paid' ? 'bg-green-100 text-green-700' :
