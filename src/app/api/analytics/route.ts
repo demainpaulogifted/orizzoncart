@@ -27,6 +27,7 @@ month_revenue: 0,
 conversion_rate: 0,
 daily: [],
 store_opened_at: null,
+currency_code: null,
 };
 
 function startOfToday() {
@@ -64,7 +65,7 @@ return orders
 
 function dateKey(value: string | Date) {
 const d = new Date(value);
-return "${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}";
+return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export async function GET() {
@@ -85,7 +86,7 @@ const admin = createAdminClient();
 
 const { data: merchants, error: merchantError } = await admin
   .from('merchants')
-  .select('id, created_at')
+  .select('id, created_at, currency_code')
   .eq('user_id', user.id);
 
 if (merchantError) throw merchantError;
@@ -100,6 +101,7 @@ if (!active) {
 }
 
 const storeOpenedAt = active.created_at || new Date().toISOString();
+const currencyCode = active.currency_code || 'NGN';
 
 const [
   { data: sessions, error: sessionError },
@@ -250,6 +252,7 @@ return NextResponse.json(
     conversion_rate,
     daily,
     store_opened_at: storeOpenedAt,
+    currency_code: currencyCode,
   },
   {
     headers: {
