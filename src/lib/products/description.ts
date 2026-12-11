@@ -39,7 +39,7 @@ export function sanitizeDescriptionHtml(html: string, productName = 'Product'): 
       'sub','sup','table','thead','tbody','tfoot','tr','td','th','caption','img','figure','figcaption',
       'blockquote','div','span','section','article','a'],
     allowedAttributes: {
-      a: ['href','title'], img: ['src','alt','width','height','title'],
+      a: ['href','title'], img: ['src','alt','width','height','title','loading','decoding'],
       td: ['colspan','rowspan'], th: ['colspan','rowspan','scope'],
     },
     allowedSchemes: ['http','https'],

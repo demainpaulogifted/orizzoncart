@@ -29,14 +29,17 @@ export function computeOrderProfit(order: any, items: any[]): ProfitResult {
     goods += lineStore;
   }
 
-  const freightUsd = Number(order?.supplier_shipping_cost_usd);
-  const freightStore = Number(order?.supplier_shipping_cost);
+  if (order?.supplier_shipping_cost_usd == null || order?.supplier_shipping_cost == null) {
+    return { ...base, status: 'unresolved', profit: null, goodsCost: round2(goods), freightCost: null, note: 'Verified freight snapshot is missing. Final profit is not shown.' };
+  }
+  const freightUsd = Number(order.supplier_shipping_cost_usd);
+  const freightStore = Number(order.supplier_shipping_cost);
   if (!Number.isFinite(freightUsd) || freightUsd < 0 || !Number.isFinite(freightStore)) {
     return { ...base, status: 'unresolved', profit: null, goodsCost: round2(goods), freightCost: null, note: 'Verified freight snapshot is missing. Final profit is not shown.' };
   }
 
   const profit = round2(revenue - goods - freightStore);
-  const allVerified = cjItems.every((i) => String(i.cost_status || '').startsWith('verified')) && !!order?.supplier_fx_snapshot;
+  const allVerified = cjItems.every((i) => i.cost_status === 'verified_at_checkout') && !!order?.supplier_fx_snapshot;
   const status: ProfitResult['status'] = nonCj > 0 ? 'estimated' : allVerified ? 'verified' : 'estimated';
   return {
     ...base, status, profit, goodsCost: round2(goods), freightCost: round2(freightStore),

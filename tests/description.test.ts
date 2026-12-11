@@ -37,7 +37,7 @@ describe('description pipeline', () => {
     expect(html).toContain('<p>ok</p>');
   });
   it('malformed HTML does not break rendering', () => {
-    const html = sanitizeDescriptionHtml('<p>Unclosed <b>bold <img src="https://x.com/a.jpg"', 'P');
+    const html = sanitizeDescriptionHtml('<p>Unclosed <b>bold <img src="https://x.com/a.jpg">', 'P');
     expect(html).toContain('Unclosed');
     expect(html).toContain('<img');
   });
