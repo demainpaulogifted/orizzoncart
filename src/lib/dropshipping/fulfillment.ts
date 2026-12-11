@@ -1,14 +1,17 @@
 /**
- * CJ supplier fulfilment workflow with idempotency + payment authorization.
- * Default: CJ SANDBOX orders (isSandbox=1, simulated payment, no real charges).
- * Live orders require CJ_ALLOW_LIVE_ORDERS=true.
- * Balance payment requires explicit per-order approval OR connection opt-in,
- * AND CJ_ALLOW_LIVE_PAYMENTS=true. Supplier paid is ONLY set after CJ confirms.
+ * CJ supplier fulfilment: atomic submission claim, reconciliation by store
+ * orderNumber, balance payment for already-created unpaid orders (payBalanceV2),
+ * and CJ-confirmed payment status only.
+ * Gates preserved: CJ_ALLOW_LIVE_ORDERS, CJ_ALLOW_LIVE_PAYMENTS, explicit
+ * per-order approval OR connection auto-pay opt-in. Customer payment alone
+ * NEVER authorizes a supplier balance deduction.
  */
 import * as cjServer from '@/lib/dropshipping/cj/server';
-import { quoteCjShipping, selectShippingOption, isQuoteFresh, convertedFreight } from '@/lib/dropshipping/freight';
+import { quoteCjShipping, selectShippingOption, isQuoteFresh, convertedFreight, type FreightOption } from '@/lib/dropshipping/freight';
 import { getExchangeRateSnapshot } from '@/lib/currency/exchange-rate';
 import { computeItemCostSnapshot } from '@/lib/dropshipping/pricing';
+import { readCjSettings, filterPermittedOptions } from '@/lib/dropshipping/shipping-settings';
+import { buildCjOrderUpdate } from '@/lib/dropshipping/order-sync';
 
 export const SUPPLIER_STATUSES = ['pending','awaiting_supplier_quote','awaiting_payment_approval','submitted','supplier_paid','processing','shipped','delivered','failed','refund_required'] as const;
 
@@ -28,12 +31,12 @@ export function isCjPaidStatus(cjStatus: unknown): boolean {
 }
 
 export function decidePaymentAuthorization(input: { approveSupplierPayment?: boolean; autoPayEnabled?: boolean; sandbox: boolean; livePaymentsEnv: boolean }):
-  { authorized: boolean; reason: string } {
-  if (input.sandbox) return { authorized: false, reason: 'Sandbox order - CJ simulates payment automatically; no balance is touched.' };
-  if (!input.livePaymentsEnv) return { authorized: false, reason: 'Live supplier payment is disabled (CJ_ALLOW_LIVE_PAYMENTS is not true). Pay manually in My CJ, then verify.' };
-  if (input.approveSupplierPayment === true) return { authorized: true, reason: 'Merchant explicitly approved this order\'s supplier payment.' };
-  if (input.autoPayEnabled === true) return { authorized: true, reason: 'Merchant enabled automatic supplier payment for this connection.' };
-  return { authorized: false, reason: 'Awaiting merchant supplier-payment approval.' };
+  { authorized: boolean; reason: string; source: 'one_time_approval' | 'connection_auto_pay' | null } {
+  if (input.sandbox) return { authorized: false, reason: 'Sandbox order - CJ simulates payment automatically; no balance is touched.', source: null };
+  if (!input.livePaymentsEnv) return { authorized: false, reason: 'Live supplier payment is disabled (CJ_ALLOW_LIVE_PAYMENTS is not true). Pay manually in My CJ, then verify.', source: null };
+  if (input.approveSupplierPayment === true) return { authorized: true, reason: "Merchant explicitly approved this order's supplier payment.", source: 'one_time_approval' };
+  if (input.autoPayEnabled === true) return { authorized: true, reason: 'Merchant enabled automatic supplier payment for this connection.', source: 'connection_auto_pay' };
+  return { authorized: false, reason: 'Awaiting merchant supplier-payment approval.', source: null };
 }
 
 export interface FulfillmentDeps {
@@ -41,14 +44,31 @@ export interface FulfillmentDeps {
   createOrder: typeof cjServer.createCjOrder;
   addCart: typeof cjServer.addCjOrderToCart;
   listOrders: typeof cjServer.listCjOrders;
+  payBalance: typeof cjServer.payCjOrderBalance;
+  findByNumber: typeof cjServer.findCjOrderByStoreNumber;
   quote: typeof quoteCjShipping;
   fx: typeof getExchangeRateSnapshot;
 }
 const realDeps: FulfillmentDeps = {
   fetchDetail: cjServer.fetchCjProductDetail, createOrder: cjServer.createCjOrder,
   addCart: cjServer.addCjOrderToCart, listOrders: cjServer.listCjOrders,
+  payBalance: cjServer.payCjOrderBalance, findByNumber: cjServer.findCjOrderByStoreNumber,
   quote: quoteCjShipping, fx: getExchangeRateSnapshot,
 };
+
+const CLAIM_STALE_MS = 10 * 60_000;
+
+/** Atomic row-level claim: only ONE concurrent request can create the CJ order. */
+async function claimSubmission(admin: any, orderId: string, merchantId: string): Promise<boolean> {
+  const staleCutoff = new Date(Date.now() - CLAIM_STALE_MS).toISOString();
+  const { data } = await admin.from('orders')
+    .update({ supplier_submission_claimed_at: new Date().toISOString() })
+    .eq('id', orderId).eq('merchant_id', merchantId)
+    .is('supplier_order_id', null)
+    .or(`supplier_submission_claimed_at.is.null,supplier_submission_claimed_at.lt.${staleCutoff}`)
+    .select('id').maybeSingle();
+  return !!data;
+}
 
 export async function runFulfillment(admin: any, input: {
   order: any; items: any[]; merchant: any; connection: any; token: string;
@@ -76,8 +96,15 @@ export async function runFulfillment(admin: any, input: {
     return { status: 422, body: { error: 'Customer delivery address is incomplete.', code: 'ADDRESS_INCOMPLETE' } };
   }
 
+  const settings = readCjSettings(connection);
+  const auth = decidePaymentAuthorization({
+    approveSupplierPayment: input.approveSupplierPayment,
+    autoPayEnabled: settings.autoPayEnabled,
+    sandbox, livePaymentsEnv: cjServer.livePaymentsAllowed(),
+  });
+
   try {
-    // 1) Verify product/VID/inventory against CJ right now.
+    // 1) Verify product/VID/inventory against CJ right now + backfill cost snapshots.
     const productIds = [...new Set(cjItems.map((i: any) => i.product_id))];
     const { data: products } = await admin.from('products').select('id, supplier_product_id, variants').in('id', productIds);
     const detailCache = new Map<string, any>();
@@ -92,7 +119,6 @@ export async function runFulfillment(admin: any, input: {
       const stock = Number(live.totalInventory ?? live.inventory ?? Infinity);
       if (Number.isFinite(stock) && stock < Number(item.quantity)) throw Object.assign(new Error(`Insufficient CJ inventory for ${item.cj_vid}.`), { code: 'CJ_INVENTORY_INSUFFICIENT' });
 
-      // 2) Backfill immutable cost snapshots if the creation route didn't record them.
       if (item.supplier_unit_cost_usd == null || item.supplier_cost_order_currency == null || item.cost_status === 'pending_fx') {
         const unitUsd = Number(live.sellprice ?? live.variantSellPrice ?? NaN);
         const fx = await deps.fx(admin, String(order.currency_code || order.currency || merchant.currency_code || '').toUpperCase());
@@ -111,21 +137,30 @@ export async function runFulfillment(admin: any, input: {
       }
     }
 
-    // 3) Fresh verified freight for the actual destination (reuse only a fresh matching quote).
+    // 2) Freight: reuse the customer's fresh stored selection; otherwise re-quote.
     const destination = {
       countryCode: String(order.shipping_country_code || merchant.country_code || '').toUpperCase(),
       province: String(address.state || ''), zip: String(address.zip || address.postal_code || ''), houseNumber: '',
     };
-    let selected = order.supplier_shipping_quote?.selected || null;
+    let selected: FreightOption | null = order.supplier_shipping_quote?.selected || null;
     const storedQuoteFresh = isQuoteFresh(order.supplier_shipping_quote?.expiresAt) &&
       order.supplier_shipping_quote?.destination?.countryCode === destination.countryCode;
-    if (!selected || !storedQuoteFresh) {
+    const permittedStored = selected && filterPermittedOptions([selected], settings.allowedShippingMethods).length === 1;
+    if (!selected || !storedQuoteFresh || !permittedStored) {
       const quote = await deps.quote(admin, {
         merchantId: merchant.id, storeCurrency: String(order.currency_code || order.currency || merchant.currency_code || '').toUpperCase(),
         items: cjItems.map((i: any) => ({ vid: i.cj_vid, quantity: Number(i.quantity), product_id: i.product_id })),
-        destination,
+        destination, orderId: order.id,
       });
-      selected = selectShippingOption(quote.options, order.supplier_shipping_method);
+      const permitted = filterPermittedOptions(quote.options, settings.allowedShippingMethods);
+      if (!permitted.length) throw Object.assign(new Error('No verified shipping option for this order.'), { code: 'NO_SHIPPING_OPTIONS' });
+      const customerMethod = order.supplier_shipping_method || order.supplier_shipping_quote?.selected?.logisticName || null;
+      if (customerMethod) {
+        selected = permitted.find((o) => o.logisticName === customerMethod) || null;
+        if (!selected) throw Object.assign(new Error('The shipping method selected at checkout is no longer available from CJ.'), { code: 'SHIPPING_METHOD_UNAVAILABLE' });
+      } else {
+        selected = selectShippingOption(permitted); // legacy orders without a recorded customer choice
+      }
       if (!selected) throw Object.assign(new Error('No verified shipping option for this order.'), { code: 'NO_SHIPPING_OPTIONS' });
       const freightStore = convertedFreight(selected, quote.fx);
       await save({
@@ -136,73 +171,115 @@ export async function runFulfillment(admin: any, input: {
     }
     await save({ supplier_fulfillment_status: 'awaiting_supplier_quote' });
 
-    // 4) Payment authorization decision (never touches balance without it).
-    const auth = decidePaymentAuthorization({
-      approveSupplierPayment: input.approveSupplierPayment,
-      autoPayEnabled: connection?.meta?.settings?.auto_pay_enabled === true,
-      sandbox, livePaymentsEnv: cjServer.livePaymentsAllowed(),
-    });
-
-    // 5) Create the CJ order ONCE (idempotent via stored supplier_order_id).
+    // 3) Submit ONCE: atomic claim + reconciliation by store orderNumber.
     if (!order.supplier_order_id) {
-      const created = await deps.createOrder({
-        orderNumber: String(order.order_number).slice(0, 50),
-        shippingZip: destination.zip || undefined,
-        shippingCountryCode: destination.countryCode,
-        shippingCountry: String(address.country || order.shipping_country || destination.countryCode),
-        shippingProvince: String(address.state || address.city || ''),
-        shippingCity: String(address.city || ''),
-        shippingPhone: String(order.customer_phone || ''),
-        shippingCustomerName: String(order.customer_name || 'Customer'),
-        shippingAddress: String(address.address_line1 || ''),
-        shippingAddress2: String(address.address_line2 || ''),
-        email: String(order.customer_email || ''),
-        remark: `OrizzonCart order ${order.order_number}`,
-        payType: auth.authorized ? 2 : 3,
-        isSandbox: sandbox ? 1 : 0,
-        logisticName: selected.logisticName,
-        fromCountryCode: selected.origin,
-        platform: 'Api',
-        products: cjItems.map((i: any) => ({ vid: i.cj_vid, quantity: Number(i.quantity), storeLineItemId: String(i.id) })),
-      }, token);
-      const reasons = created?.interceptOrderReasons || [];
-      if (!created?.orderId || reasons.length) {
-        await save({ supplier_fulfillment_status: 'failed', supplier_fulfillment_error: reasons.map((r: any) => r.message).join('; ') || 'CJ did not return an order ID.' });
-        return { status: 422, body: { error: 'CJ rejected the order.', code: 'CJ_ORDER_REJECTED', reasons } };
+      const claimed = await claimSubmission(admin, order.id, merchant.id);
+      if (!claimed) {
+        return { status: 409, body: { error: 'Another request is already submitting this order to CJ.', code: 'SUPPLIER_SUBMISSION_IN_PROGRESS' } };
       }
-      order.supplier_order_id = String(created.orderId);
-      await save({
-        supplier_order_id: order.supplier_order_id, supplier_sandbox: sandbox,
-        supplier_fulfillment_status: 'submitted', supplier_fulfillment_error: null,
-        ...(input.approveSupplierPayment ? { supplier_payment_approved_at: new Date().toISOString(), supplier_payment_approved_by: merchant.user_id || null } : {}),
-      });
-      if (!auth.authorized) { try { await deps.addCart(order.supplier_order_id, token); } catch { /* may already be in cart */ } }
+      try {
+        // Reconcile first: CJ may have created the order before a network failure.
+        const existing = await deps.findByNumber(String(order.order_number).slice(0, 50), token);
+        if (existing?.orderId) {
+          order.supplier_order_id = String(existing.orderId);
+          await save({
+            supplier_order_id: order.supplier_order_id,
+            supplier_shipment_order_id: existing.shipmentOrderId ? String(existing.shipmentOrderId) : null,
+            supplier_sandbox: sandbox, supplier_fulfillment_status: 'submitted',
+            supplier_fulfillment_error: null, supplier_submission_claimed_at: null,
+          });
+        } else {
+          const created = await deps.createOrder({
+            orderNumber: String(order.order_number).slice(0, 50),
+            shippingZip: destination.zip || undefined,
+            shippingCountryCode: destination.countryCode,
+            shippingCountry: String(address.country || order.shipping_country || destination.countryCode),
+            shippingProvince: String(address.state || address.city || ''),
+            shippingCity: String(address.city || ''),
+            shippingPhone: String(order.customer_phone || ''),
+            shippingCustomerName: String(order.customer_name || 'Customer'),
+            shippingAddress: String(address.address_line1 || ''),
+            shippingAddress2: String(address.address_line2 || ''),
+            email: String(order.customer_email || ''),
+            remark: `OrizzonCart order ${order.order_number}`,
+            payType: auth.authorized ? 2 : 3,
+            isSandbox: sandbox ? 1 : 0,
+            logisticName: selected!.logisticName,
+            fromCountryCode: selected!.origin,
+            platform: 'Api',
+            products: cjItems.map((i: any) => ({ vid: i.cj_vid, quantity: Number(i.quantity), storeLineItemId: String(i.id) })),
+          }, token);
+          const reasons = created?.interceptOrderReasons || [];
+          if (!created?.orderId || reasons.length) {
+            await save({ supplier_fulfillment_status: 'failed', supplier_submission_claimed_at: null, supplier_fulfillment_error: reasons.map((r: any) => r.message).join('; ') || 'CJ did not return an order ID.' });
+            return { status: 422, body: { error: 'CJ rejected the order.', code: 'CJ_ORDER_REJECTED', reasons } };
+          }
+          // Save the CJ order ID IMMEDIATELY.
+          order.supplier_order_id = String(created.orderId);
+          await save({
+            supplier_order_id: order.supplier_order_id,
+            supplier_shipment_order_id: created.shipmentOrderId ? String(created.shipmentOrderId) : null,
+            supplier_sandbox: sandbox, supplier_fulfillment_status: 'submitted',
+            supplier_fulfillment_error: null, supplier_submission_claimed_at: null,
+            ...(auth.authorized && auth.source ? {
+              supplier_payment_approved_at: new Date().toISOString(),
+              supplier_payment_approved_by: merchant.user_id || null,
+              supplier_payment_authorization_source: auth.source,
+            } : {}),
+          });
+          if (!auth.authorized) { try { await deps.addCart(order.supplier_order_id, token); } catch { /* may already be in cart */ } }
+        }
+      } catch (e: any) {
+        const uncertain = e?.name === 'TimeoutError' || e?.name === 'AbortError' || /fetch failed|network|ECONNRESET|socket/i.test(String(e?.message || ''));
+        if (!uncertain) {
+          // Genuine failure: release the claim so a retry can proceed safely.
+          await save({ supplier_submission_claimed_at: null });
+        } else {
+          // Uncertain: try to reconcile immediately; otherwise keep the claim so the
+          // next attempt (after the stale window) reconciles by orderNumber first.
+          const existing = await deps.findByNumber(String(order.order_number).slice(0, 50), token).catch(() => null);
+          if (existing?.orderId) {
+            order.supplier_order_id = String(existing.orderId);
+            await save({ supplier_order_id: order.supplier_order_id, supplier_sandbox: sandbox, supplier_fulfillment_status: 'submitted', supplier_fulfillment_error: null, supplier_submission_claimed_at: null });
+          }
+        }
+        throw e;
+      }
     }
 
-    // 6) Verify actual CJ state - supplier_paid ONLY when CJ confirms a paid status.
-    const cjOrder = await deps.listOrders(order.supplier_order_id, token);
-    const cjStatus = cjOrder?.orderStatus || cjOrder?.status || '';
-    const mapped = mapCjOrderStatus(cjStatus);
-    const paid = isCjPaidStatus(cjStatus);
-    const fields: any = {};
-    if (paid && !order.supplier_paid) { fields.supplier_paid = true; fields.supplier_paid_at = new Date().toISOString(); }
-    if (cjOrder?.trackNumber) { fields.supplier_tracking_number = cjOrder.trackNumber; fields.tracking_number = cjOrder.trackNumber; }
-    fields.supplier_fulfillment_status = paid ? (mapped || 'processing') : (auth.authorized && !sandbox ? 'awaiting_payment_approval' : (mapped || 'awaiting_payment_approval'));
-    if (mapped === 'shipped') { fields.supplier_shipped_at = new Date().toISOString(); fields.status = 'shipped'; }
-    if (mapped === 'delivered') { fields.supplier_delivered_at = new Date().toISOString(); fields.status = 'delivered'; }
+    // 4) Pay an ALREADY-CREATED unpaid order when authorized — never recreate it.
+    let cjOrder = await deps.listOrders(order.supplier_order_id, token);
+    let cjStatus = String(cjOrder?.orderStatus || cjOrder?.status || '');
+    const unpaidish = ['CREATED', 'IN_CART', 'UNPAID'].includes(cjStatus.toUpperCase());
+    if (auth.authorized && !sandbox && !order.supplier_paid && unpaidish) {
+      await deps.payBalance(order.supplier_order_id, token);
+      await save({
+        supplier_payment_approved_at: order.supplier_payment_approved_at || new Date().toISOString(),
+        supplier_payment_approved_by: merchant.user_id || null,
+        supplier_payment_authorization_source: auth.source,
+      });
+      cjOrder = await deps.listOrders(order.supplier_order_id, token);
+      cjStatus = String(cjOrder?.orderStatus || cjOrder?.status || '');
+    }
+
+    // 5) supplier_paid ONLY when CJ itself confirms payment.
+    const fields = buildCjOrderUpdate(order, cjOrder) || {};
+    const paid = fields.supplier_paid === true || order.supplier_paid === true;
+    if (!paid && !fields.supplier_fulfillment_status) fields.supplier_fulfillment_status = 'awaiting_payment_approval';
     await save(fields);
 
     return { status: 200, body: {
       success: true, sandbox, supplierOrderId: order.supplier_order_id, cjStatus,
-      supplierStatus: fields.supplier_fulfillment_status, supplierPaid: paid || order.supplier_paid === true,
-      paymentAuthorization: auth.reason, trackingNumber: cjOrder?.trackNumber || null,
+      supplierStatus: fields.supplier_fulfillment_status || order.supplier_fulfillment_status,
+      supplierPaid: paid, paymentAuthorization: auth.reason, paymentAuthorizationSource: auth.source,
+      trackingNumber: fields.supplier_tracking_number || cjOrder?.trackNumber || null,
       nextStep: paid ? 'CJ is processing/shipping. Sync tracking for updates.'
         : sandbox ? 'Sandbox order submitted (simulated payment). Sync tracking to refresh CJ status.'
-        : 'Pay this order in My CJ (Orders Picking), or approve supplier payment here. Then use "I paid - verify".',
+        : 'Approve supplier payment here (one-time), enable automatic payment in CJ settings, or pay in My CJ and use "I paid - verify".',
     } };
   } catch (error: any) {
     await save({ supplier_fulfillment_status: 'failed', supplier_fulfillment_error: String(error?.message || error).slice(0, 500) });
-    return { status: error?.code === 'NO_SHIPPING_OPTIONS' || String(error?.code || '').startsWith('CJ_') ? 422 : 502,
+    return { status: error?.code === 'NO_SHIPPING_OPTIONS' || String(error?.code || '').startsWith('CJ_') || error?.code === 'SHIPPING_METHOD_UNAVAILABLE' ? 422 : 502,
       body: { error: error?.message || 'CJ fulfilment failed.', code: error?.code || 'CJ_FULFILLMENT_ERROR' } };
   }
 }
