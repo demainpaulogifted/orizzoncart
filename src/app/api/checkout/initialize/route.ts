@@ -11,8 +11,10 @@ import {
 import { resolveMerchantProvider, validateProviderSupport } from '@/lib/payments/provider-capabilities';
 import { initializeFlutterwavePayment } from '@/lib/payments/flutterwave-engine';
 import { getPayPalToken, createPayPalOrder, type PayPalEnv } from '@/lib/payments/paypal-engine';
-import { quoteCjShipping, selectShippingOption } from '@/lib/dropshipping/freight';
-import { getExchangeRateSnapshot, convertUsd } from '@/lib/currency/exchange-rate';
+import { quoteCjShipping } from '@/lib/dropshipping/freight';
+import { convertUsd, round2 } from '@/lib/currency/exchange-rate';
+import { readCjSettings, filterPermittedOptions } from '@/lib/dropshipping/shipping-settings';
+import { validateSelectedQuote, toCustomerOptions } from '@/lib/dropshipping/checkout-quote';
 import { computeItemCostSnapshot } from '@/lib/dropshipping/pricing';
 
 export const dynamic = 'force-dynamic';
@@ -470,12 +472,26 @@ export async function POST(request: NextRequest) {
     }
 
     if (cjItems.length && isStandardDelivery) {
-      fxCostSnapshot = await getExchangeRateSnapshot(supabase, currencyCode);
+      const method = String(body.supplier_shipping_method || '').trim();
+      const origin = String(body.supplier_origin || '').trim() || null;
+      const quoteId = String(body.shipping_quote_id || '').trim();
+      if (!method || !quoteId) {
+        return NextResponse.json(
+          { error: 'Please choose one of the available CJ shipping options before paying.', code: 'SHIPPING_SELECTION_REQUIRED' },
+          { status: 400 }
+        );
+      }
+      const quoteItems = cjItems.map((oi: any) => ({ vid: oi.cj_vid, quantity: oi.quantity, product_id: oi.product_id }));
+      const { data: storedQuote } = await supabase.from('dropshipping_shipping_quotes')
+        .select('id, destination, options, selected, fx, quoted_at, expires_at, items')
+        .eq('id', quoteId).eq('merchant_id', merchant.id).maybeSingle();
+
+      // Fresh server-verified quote. Browser amounts/carriers/origins/FX are never trusted.
       try {
         supplierQuote = await quoteCjShipping(supabase, {
           merchantId: merchant.id,
           storeCurrency: currencyCode,
-          items: cjItems.map((oi: any) => ({ vid: oi.cj_vid, quantity: oi.quantity, product_id: oi.product_id })),
+          items: quoteItems,
           destination: {
             countryCode: merchantCountry,
             province: customer?.state || '',
@@ -489,20 +505,44 @@ export async function POST(request: NextRequest) {
           { status: 422 }
         );
       }
-      const chosen = selectShippingOption(supplierQuote.options, body.supplier_shipping_method, body.supplier_origin);
-      if (!chosen) {
-        return NextResponse.json({ error: 'No verified shipping option exists for this order.', code: 'NO_SHIPPING_OPTIONS' }, { status: 422 });
+      // ONE recorded FX snapshot for freight AND item cost snapshots.
+      fxCostSnapshot = supplierQuote.fx;
+
+      const { data: cjConnection } = await supabase.from('dropshipping_connections')
+        .select('meta').eq('merchant_id', merchant.id).eq('supplier', 'cj').eq('status', 'connected').maybeSingle();
+      const permitted = readCjSettings(cjConnection).allowedShippingMethods;
+
+      const check = validateSelectedQuote({
+        stored: storedQuote ? { expiresAt: storedQuote.expires_at, selected: storedQuote.selected, destination: storedQuote.destination, items: storedQuote.items } : null,
+        freshOptions: supplierQuote.options,
+        freshItems: quoteItems,
+        method, origin, destinationCountry: merchantCountry, permitted,
+      });
+      if (!check.ok) {
+        return NextResponse.json({
+          error: check.reason,
+          code: check.code,
+          shipping_options: toCustomerOptions(filterPermittedOptions(supplierQuote.options, permitted), supplierQuote.fx) || [],
+          shipping_quote_id: supplierQuote.quoteId,
+          shipping_quote_expires_at: supplierQuote.expiresAt,
+          currency: currencyCode,
+        }, { status: 409 });
       }
-      supplierQuote.selected = chosen;
-      const freightStore = convertUsd(chosen.totalUSD, fxCostSnapshot);
+      supplierQuote.selected = check.selected;
+      const freightStore = convertUsd(check.selected.totalUSD, fxCostSnapshot);
       if (freightStore == null) {
         return NextResponse.json({ error: 'Exchange rate unavailable - supplier shipping cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE' }, { status: 422 });
       }
       supplierShippingCost = freightStore;
     }
 
-    // Merchant delivery zones apply only to non-CJ orders.
-    if (isStandardDelivery && !cjItems.length) {
+    // Merchant delivery zones: full subtotal for ordinary orders (unchanged);
+    // for mixed CJ/non-CJ carts, only the non-CJ physical part. Never omitted.
+    const nonCjPhysicalSubtotal = orderItems
+      .filter((oi: any) => !oi.cj_vid && validProducts.find((p: any) => p.id === oi.product_id)?.is_digital !== true)
+      .reduce((s: number, oi: any) => s + oi.total_price, 0);
+    const zoneBase = cjItems.length ? nonCjPhysicalSubtotal : subtotal;
+    if (isStandardDelivery && zoneBase > 0) {
       const { data: zones, error: zonesError } =
         await supabase
           .from('shipping_zones')
@@ -547,7 +587,7 @@ export async function POST(request: NextRequest) {
 
         finalShippingCost = getShippingZoneFee(
           selectedShippingZone,
-          subtotal
+          zoneBase
         );
 
         shippingMethodLabel =
@@ -582,10 +622,11 @@ export async function POST(request: NextRequest) {
       selectedShippingZone = null;
     }
 
-    // CJ orders: customer pays the verified supplier freight.
+    // CJ freight added exactly once, on top of any merchant fee for non-CJ items.
     if (cjItems.length && isStandardDelivery && supplierQuote?.selected) {
-      finalShippingCost = supplierShippingCost;
-      shippingMethodLabel = 'CJ supplier delivery';
+      const allCj = orderItems.every((oi: any) => oi.cj_vid);
+      finalShippingCost = round2((finalShippingCost || 0) + supplierShippingCost);
+      shippingMethodLabel = allCj ? 'CJ supplier delivery' : 'CJ supplier delivery + store delivery';
     }
 
     const totalAmount =
@@ -609,7 +650,11 @@ export async function POST(request: NextRequest) {
 
       state: customer?.state || 'N/A',
 
+      zip: customer?.zip || customer?.postal_code || '',
+
       country: customerCountry,
+
+      supplier_delivery_fee: supplierShippingCost || 0,
 
       shipping_method: normalizedShippingMode,
 
