@@ -13,6 +13,7 @@ import { addSharedCartItem } from '@/lib/marketplace-cart-client';
 import { insertShuffledFeedAds } from '@/lib/adsense-feed';
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 import { formatCurrency } from '@/lib/format-currency';
+import ProductDescription from '@/components/products/ProductDescription';
 
 interface ProductDetailClientProps {
   product: any;
@@ -593,11 +594,7 @@ export default function ProductDetailClient({
 
           <div className="py-8">
             {selectedTab === 'description' && (
-              <div className="prose max-w-none">
-                <p className="text-gray-700 leading-relaxed text-lg">
-                  {product.description || 'No description available.'}
-                </p>
-              </div>
+              <ProductDescription html={product.description_html} text={product.description} productName={product.name} />
             )}
 
             {selectedTab === 'reviews' && (
