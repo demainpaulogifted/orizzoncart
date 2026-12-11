@@ -232,7 +232,8 @@ export default function CheckoutPage() {
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok) {
-          setCjQuote(null);
+          // Keep the cart identified as CJ (from the cart itself and/or the server flag).
+          setCjQuote(data?.has_cj_items === true ? { has_cj_items: true } : null);
           setSelectedShipping(null);
           setCjError(data.error || "Delivery is unavailable for this destination.");
           return;
@@ -282,8 +283,19 @@ export default function CheckoutPage() {
   const hasZones = zones.length > 0;
   const zoneFee = matchedZone ? getShippingZoneFee(matchedZone, subtotal) : 0;
 
-  const hasCjItems = cjQuote?.has_cj_items === true;
+  // Identify CJ products from the ACTUAL CART, not only from a successful quote.
+  // A failed CJ quote must never fall back to the merchant's ordinary delivery fee.
+  const hasCjItems =
+    cart.some((item) => String(item.supplier || "").toLowerCase() === "cj") ||
+    cjQuote?.has_cj_items === true;
+
+  const hasNonCjPhysicalItems = cart.some(
+    (item) => String(item.supplier || "").toLowerCase() !== "cj" && !item.is_digital
+  );
+
   const cjFreight = hasCjItems ? Number(selectedShipping?.total_store || 0) : 0;
+  // For CJ carts, only use the server-computed merchant fee (non-CJ physical part)
+  // once a quotation succeeds. Otherwise 0 — never the ordinary zone/flat fee.
   const merchantFee = hasCjItems
     ? Number(cjQuote?.merchant_delivery_fee || 0)
     : method === "DELIVERY"
@@ -296,7 +308,10 @@ export default function CheckoutPage() {
   const needsMerchantZone =
     method === "DELIVERY" &&
     hasZones &&
-    (!hasCjItems || cjQuote?.merchant_delivery_fee == null || Number(cjQuote?.merchant_delivery_fee) > 0);
+    (!hasCjItems ||
+      (cjQuote?.has_cj_items
+        ? cjQuote?.merchant_delivery_fee == null || Number(cjQuote?.merchant_delivery_fee) > 0
+        : hasNonCjPhysicalItems));
 
   const deliveryDescription = hasCjItems
     ? "Supplier shipping options are calculated for your address below"
@@ -353,6 +368,11 @@ export default function CheckoutPage() {
 
     if (needsMerchantZone && !matchedZone) {
       setError("Please enter a valid state so we can determine your delivery zone.");
+      return;
+    }
+
+    if (hasCjItems && method !== "DELIVERY") {
+      setError("CJ supplier products require standard delivery. Please choose Door Delivery.");
       return;
     }
 
@@ -508,7 +528,7 @@ export default function CheckoutPage() {
                     autoComplete="postal-code"
                     className="w-full rounded-xl bg-gray-100 px-4 py-3 outline-none focus:ring-2 focus:ring-purple-500"
                   />
-                  {method === "DELIVERY" && hasZones && form.state.trim() && (
+                  {method === "DELIVERY" && hasZones && form.state.trim() && (!hasCjItems || hasNonCjPhysicalItems) && (
                     <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 text-sm">
                       {matchedZone ? (
                         <>
@@ -549,6 +569,12 @@ export default function CheckoutPage() {
                   </button>
                 ))}
               </section>
+            )}
+
+            {hasCjItems && method !== "DELIVERY" && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-800">
+                CJ supplier products require standard delivery. Please select Door Delivery to see shipping options and pay.
+              </div>
             )}
 
             {method === "DELIVERY" && (cjLoading || cjError || hasCjItems) && (
@@ -645,7 +671,9 @@ export default function CheckoutPage() {
                       <span className="text-gray-500">
                         Supplier shipping{selectedShipping ? ` (${selectedShipping.logistic_name})` : ""}
                       </span>
-                      <span className="font-bold">{selectedShipping ? money(cjFreight, store.currency_code) : "Select an option"}</span>
+                      <span className="font-bold">
+                        {cjError ? "Unavailable" : selectedShipping ? money(cjFreight, store.currency_code) : "Select an option"}
+                      </span>
                     </div>
                     {Number(cjQuote?.merchant_delivery_fee || 0) > 0 && (
                       <div className="flex justify-between">
@@ -671,7 +699,7 @@ export default function CheckoutPage() {
 
               <button
                 type="button" onClick={() => void pay()}
-                disabled={paying || loading || cart.length === 0 || (method === "DELIVERY" && (cjLoading || !!cjError || (hasCjItems && !selectedShipping)))}
+                disabled={paying || loading || cart.length === 0 || (hasCjItems && method !== "DELIVERY") || (method === "DELIVERY" && (cjLoading || !!cjError || (hasCjItems && !selectedShipping)))}
                 className="w-full rounded-xl bg-green-600 py-4 font-extrabold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {paying ? "Redirecting to payment…" : `Pay ${money(total, store.currency_code)} securely`}
