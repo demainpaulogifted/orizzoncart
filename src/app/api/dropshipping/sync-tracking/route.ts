@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
-import { getCJAccessToken, listCjOrders, fetchCjTracking } from '@/lib/dropshipping/cj/server';
-import { mapCjOrderStatus, isCjPaidStatus } from '@/lib/dropshipping/fulfillment';
+import { getCJAccessToken, listCjOrders, getCjOrderDetail, fetchCjTracking } from '@/lib/dropshipping/cj/server';
+import { buildCjOrderUpdate, applyTrackingDetails } from '@/lib/dropshipping/order-sync';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
+  let body: any;
+  try { body = await request.json(); } catch { return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 }); }
   const orderId = typeof body?.orderId === 'string' ? body.orderId.trim() : '';
   if (!orderId) return NextResponse.json({ error: 'Order ID required' }, { status: 400 });
 
@@ -15,13 +18,15 @@ export async function POST(request: Request) {
 
   const admin = createAdminClient();
   const { data: order } = await admin.from('orders')
-    .select('id, merchant_id, supplier_order_id, supplier_tracking_number, supplier_paid, payment_status')
+    .select('id, merchant_id, supplier_order_id, supplier_paid, supplier_fulfillment_status, supplier_shipped_at, supplier_delivered_at, supplier_tracking_number')
     .eq('id', orderId).maybeSingle();
   if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+
   const { data: merchant } = await admin.from('merchants').select('id').eq('id', order.merchant_id).eq('user_id', user.id).maybeSingle();
   if (!merchant) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
   if (!order.supplier_order_id) return NextResponse.json({ error: 'No CJ supplier order ID is recorded' }, { status: 409 });
 
+  // Merchant's OWN connection; shared client decrypts enc:v1 credentials correctly.
   const { data: connection } = await admin.from('dropshipping_connections')
     .select('id, merchant_id, api_key, access_token, refresh_token, token_expires_at, status')
     .eq('merchant_id', order.merchant_id).eq('supplier', 'cj').eq('status', 'connected').maybeSingle();
@@ -29,41 +34,34 @@ export async function POST(request: Request) {
 
   try {
     const token = await getCJAccessToken(connection, admin);
-    const cjOrder = await listCjOrders(order.supplier_order_id, token);
-    const cjStatus = cjOrder?.orderStatus || cjOrder?.status || '';
-    const mapped = mapCjOrderStatus(cjStatus);
-    const trackingNumber = order.supplier_tracking_number || cjOrder?.trackNumber || '';
+    const cjOrder = (await listCjOrders(order.supplier_order_id, token)) || (await getCjOrderDetail(order.supplier_order_id, token));
+    let fields = buildCjOrderUpdate(order, cjOrder);
+    if (!fields) return NextResponse.json({ success: true, tracking: null, message: 'CJ did not return this order yet.' });
 
-    const updateData: Record<string, any> = {};
-    if (mapped) updateData.supplier_fulfillment_status = mapped;
-    if (isCjPaidStatus(cjStatus) && !order.supplier_paid) { updateData.supplier_paid = true; updateData.supplier_paid_at = new Date().toISOString(); }
-    if (trackingNumber) { updateData.supplier_tracking_number = trackingNumber; updateData.tracking_number = trackingNumber; }
-    if (mapped === 'shipped') { updateData.supplier_shipped_at = new Date().toISOString(); if (order.payment_status === 'paid') updateData.status = 'shipped'; }
-    if (mapped === 'delivered') { updateData.supplier_delivered_at = new Date().toISOString(); if (order.payment_status === 'paid') updateData.status = 'delivered'; }
-
+    const trackingNumber = (fields as any).supplier_tracking_number || order.supplier_tracking_number || '';
     let tracking: any = null;
     if (trackingNumber) {
-      const t = await fetchCjTracking(trackingNumber, token);
-      if (t) {
-        const status = String(t.trackingStatus || '').toLowerCase();
-        if (status.includes('deliver')) { updateData.supplier_fulfillment_status = 'delivered'; updateData.supplier_delivered_at = new Date().toISOString(); if (order.payment_status === 'paid') updateData.status = 'delivered'; }
-        else if (status.includes('transit') || status.includes('picked') || status.includes('shipped')) { updateData.supplier_fulfillment_status = updateData.supplier_fulfillment_status === 'delivered' ? 'delivered' : 'shipped'; updateData.supplier_shipped_at = new Date().toISOString(); if (order.payment_status === 'paid' && updateData.status !== 'delivered') updateData.status = 'shipped'; }
-        tracking = {
-          tracking_number: t.trackingNumber || trackingNumber, status: t.trackingStatus || 'processing',
-          last_mile_carrier: t.lastMileCarrier || null, last_mile_tracking_number: t.lastTrackNumber || null,
-          delivery_time: t.deliveryTime || null,
-        };
-      }
+      tracking = await fetchCjTracking(String(trackingNumber), token).catch(() => null);
+      fields = applyTrackingDetails(fields, tracking);
     }
+    const { error: updateError } = await admin.from('orders').update(fields).eq('id', orderId).eq('merchant_id', merchant.id);
+    if (updateError) return NextResponse.json({ error: 'Could not save tracking update' }, { status: 500 });
 
-    if (Object.keys(updateData).length) {
-      const { error } = await admin.from('orders').update(updateData).eq('id', orderId).eq('merchant_id', merchant.id);
-      if (error) return NextResponse.json({ error: 'Could not save tracking update' }, { status: 500 });
-    }
-
-    return NextResponse.json({ success: true, cjStatus: cjStatus || null, supplierStatus: updateData.supplier_fulfillment_status || mapped || null, tracking,
-      message: tracking ? undefined : 'CJ has not supplied tracking events yet.' });
+    return NextResponse.json({
+      success: true,
+      cjStatus: cjOrder?.orderStatus || null,
+      supplierPaid: (fields as any).supplier_paid === true || order.supplier_paid === true,
+      tracking: trackingNumber ? {
+        tracking_number: trackingNumber,
+        status: tracking?.trackingStatus || cjOrder?.orderStatus || 'processing',
+        carrier: (fields as any).supplier_tracking_carrier || tracking?.lastMileCarrier || cjOrder?.logisticName || null,
+        last_mile_carrier: tracking?.lastMileCarrier || null,
+        last_mile_tracking_number: tracking?.lastTrackNumber || null,
+        delivery_time: tracking?.deliveryTime || null,
+      } : null,
+      message: trackingNumber ? undefined : 'CJ has not supplied a tracking number yet.',
+    });
   } catch (error: any) {
-    return NextResponse.json({ error: error?.message || 'CJ tracking request failed' }, { status: 502 });
+    return NextResponse.json({ error: error.message || 'CJ tracking request failed' }, { status: 502 });
   }
 }
