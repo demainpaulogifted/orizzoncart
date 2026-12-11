@@ -85,7 +85,11 @@ export async function runFulfillment(admin: any, input: {
   if (String(address.shipping_method || '').toUpperCase() === 'PICKUP') {
     return { status: 409, body: { error: 'Pickup orders cannot be dropshipped.', code: 'PICKUP_NOT_DROPSHIPPABLE' } };
   }
-  const cjItems = (input.items || []).filter((i: any) => i.supplier === 'cj');
+  // CJ items are marked by cj_vid at checkout (the supplier column is not persisted
+  // on order_items). Accept either so paid CJ orders are never misread as NO_CJ_ITEMS.
+  const cjItems = (input.items || []).filter((i: any) =>
+    i.supplier === 'cj' || (i.cj_vid && String(i.cj_vid).trim() !== '')
+  );
   if (!cjItems.length) return { status: 409, body: { error: 'No CJ items on this order.', code: 'NO_CJ_ITEMS' } };
   for (const item of cjItems) {
     if (!item.cj_vid || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1) {
