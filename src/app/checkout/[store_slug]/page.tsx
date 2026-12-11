@@ -26,6 +26,26 @@ type CheckoutForm = {
   address_line1: string;
   city: string;
   state: string;
+  postal_code: string;
+};
+
+type CjShippingOption = {
+  logistic_name: string;
+  origin: string;
+  aging: string;
+  aging_label: string;
+  total_usd: number;
+  total_store: number;
+};
+
+type CjQuote = {
+  has_cj_items: boolean;
+  options?: CjShippingOption[];
+  shipping_quote_id?: string;
+  shipping_quote_expires_at?: string;
+  merchant_delivery_fee?: number | null;
+  merchant_delivery_label?: string;
+  currency?: string;
 };
 
 type ShippingOptions = {
@@ -106,9 +126,14 @@ export default function CheckoutPage() {
     address_line1: "",
     city: "",
     state: "",
+    postal_code: "",
   });
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState("");
+  const [cjQuote, setCjQuote] = useState<CjQuote | null>(null);
+  const [cjLoading, setCjLoading] = useState(false);
+  const [cjError, setCjError] = useState("");
+  const [selectedShipping, setSelectedShipping] = useState<CjShippingOption | null>(null);
 
   const loadCart = useCallback(async () => {
     if (!slug) {
@@ -181,6 +206,48 @@ export default function CheckoutPage() {
     };
   }, [slug]);
 
+  // Customer CJ quotation: country comes from the existing marketplace/store rules.
+  // No country selector. State/province + postal code improve quote accuracy.
+  useEffect(() => {
+    if (!slug || method !== "DELIVERY" || cart.length === 0) {
+      setCjQuote(null);
+      setSelectedShipping(null);
+      setCjError("");
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setCjLoading(true);
+      setCjError("");
+      try {
+        const res = await fetch("/api/checkout/shipping-options", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            store_slug: slug,
+            items: cart.map((i) => ({ product_id: i.product_id, variant_id: i.variant_id || "", quantity: i.quantity })),
+            destination: { state: form.state, zip: form.postal_code, city: form.city },
+          }),
+        });
+        const data = await res.json();
+        if (cancelled) return;
+        if (!res.ok) {
+          setCjQuote(null);
+          setSelectedShipping(null);
+          setCjError(data.error || "Delivery is unavailable for this destination.");
+          return;
+        }
+        setCjQuote(data);
+        setSelectedShipping(null); // customer must actively choose; never auto-select
+      } catch {
+        if (!cancelled) setCjError("Could not load shipping options. Please try again.");
+      } finally {
+        if (!cancelled) setCjLoading(false);
+      }
+    }, 600);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [slug, method, cart, form.state, form.postal_code, form.city]);
+
   const changeQuantity = async (item: SharedCartItem, quantity: number) => {
     const key = `${item.merchant_id}:${item.product_id}:${item.variant_id || ""}`;
     if (busyItems.includes(key)) return;
@@ -214,18 +281,30 @@ export default function CheckoutPage() {
   );
   const hasZones = zones.length > 0;
   const zoneFee = matchedZone ? getShippingZoneFee(matchedZone, subtotal) : 0;
-  const shippingCost = method === "DELIVERY"
-    ? hasZones
-      ? zoneFee
-      : Number(shipping?.delivery_fee || 0)
-    : 0;
+
+  const hasCjItems = cjQuote?.has_cj_items === true;
+  const cjFreight = hasCjItems ? Number(selectedShipping?.total_store || 0) : 0;
+  const merchantFee = hasCjItems
+    ? Number(cjQuote?.merchant_delivery_fee || 0)
+    : method === "DELIVERY"
+      ? hasZones ? zoneFee : Number(shipping?.delivery_fee || 0)
+      : 0;
+  const shippingCost = method === "DELIVERY" ? merchantFee + cjFreight : 0;
   const total = subtotal + shippingCost;
 
-  const deliveryDescription = hasZones
-    ? matchedZone
-      ? `${matchedZone.zone_name} delivery fee: ${shippingCost === 0 ? "FREE" : money(shippingCost, store.currency_code)}`
-      : "Enter your state to see the delivery zone and fee"
-    : `Delivery fee: ${money(Number(shipping?.delivery_fee || 0), store.currency_code)}`;
+  // Merchant zone is required for ordinary carts, and for the non-CJ part of mixed carts.
+  const needsMerchantZone =
+    method === "DELIVERY" &&
+    hasZones &&
+    (!hasCjItems || cjQuote?.merchant_delivery_fee == null || Number(cjQuote?.merchant_delivery_fee) > 0);
+
+  const deliveryDescription = hasCjItems
+    ? "Supplier shipping options are calculated for your address below"
+    : hasZones
+      ? matchedZone
+        ? `${matchedZone.zone_name} delivery fee: ${merchantFee === 0 ? "FREE" : money(merchantFee, store.currency_code)}`
+        : "Enter your state to see the delivery zone and fee"
+      : `Delivery fee: ${money(Number(shipping?.delivery_fee || 0), store.currency_code)}`;
 
   const options: DeliveryOption[] = [
     ...(shipping?.delivery
@@ -272,8 +351,18 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (method === "DELIVERY" && hasZones && !matchedZone) {
+    if (needsMerchantZone && !matchedZone) {
       setError("Please enter a valid state so we can determine your delivery zone.");
+      return;
+    }
+
+    if (method === "DELIVERY" && hasCjItems && !selectedShipping) {
+      setError("Please select one of the available CJ shipping options before paying.");
+      return;
+    }
+
+    if (method === "DELIVERY" && cjError) {
+      setError("Delivery is unavailable for this destination. Payment cannot proceed.");
       return;
     }
 
@@ -300,16 +389,36 @@ export default function CheckoutPage() {
             variant_id: item.variant_id || "",
             quantity: item.quantity,
           })),
-          customer: { ...form, country: store.country_code },
+          customer: { ...form, country: store.country_code, zip: form.postal_code, postal_code: form.postal_code },
           shipping_mode: method,
           shipping_cost: shippingCost,
           shipping_zone_id: method === "DELIVERY" ? matchedZone?.id || null : null,
           shipping_zone_name: method === "DELIVERY" ? matchedZone?.zone_name || null : null,
+          shipping_quote_id: hasCjItems ? cjQuote?.shipping_quote_id || null : null,
+          supplier_shipping_method: hasCjItems ? selectedShipping?.logistic_name || null : null,
+          supplier_origin: hasCjItems ? selectedShipping?.origin || null : null,
         }),
       });
 
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not initialize checkout.");
+      if (!response.ok) {
+        if (response.status === 409 && Array.isArray(data.shipping_options)) {
+          // Quote expired/changed: show updated choices, require explicit reconfirmation.
+          setCjQuote({
+            has_cj_items: true,
+            options: data.shipping_options,
+            shipping_quote_id: data.shipping_quote_id,
+            shipping_quote_expires_at: data.shipping_quote_expires_at,
+            merchant_delivery_fee: cjQuote?.merchant_delivery_fee ?? 0,
+            merchant_delivery_label: cjQuote?.merchant_delivery_label,
+          });
+          setSelectedShipping(null);
+          setError(data.error || "Shipping options changed. Please select again and confirm.");
+          setPaying(false);
+          return;
+        }
+        throw new Error(data.error || "Could not initialize checkout.");
+      }
       if (!data.authorization_url) {
         throw new Error("The payment provider did not return a payment link.");
       }
@@ -388,17 +497,24 @@ export default function CheckoutPage() {
                     <input
                       value={form.state}
                       onChange={(e) => setForm({ ...form, state: e.target.value })}
-                      placeholder="State"
+                      placeholder="State / Province"
                       className="w-full rounded-xl bg-gray-100 px-4 py-3 outline-none focus:ring-2 focus:ring-purple-500"
                     />
                   </div>
+                  <input
+                    value={form.postal_code}
+                    onChange={(e) => setForm({ ...form, postal_code: e.target.value })}
+                    placeholder="Postal / ZIP code (if applicable)"
+                    autoComplete="postal-code"
+                    className="w-full rounded-xl bg-gray-100 px-4 py-3 outline-none focus:ring-2 focus:ring-purple-500"
+                  />
                   {method === "DELIVERY" && hasZones && form.state.trim() && (
                     <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 text-sm">
                       {matchedZone ? (
                         <>
                           <p className="font-bold text-purple-900">Delivery zone: {matchedZone.zone_name}</p>
                           <p className="text-purple-700">
-                            Delivery fee: {shippingCost === 0 ? "FREE" : money(shippingCost, store.currency_code)}
+                            Delivery fee: {merchantFee === 0 ? "FREE" : money(merchantFee, store.currency_code)}
                           </p>
                         </>
                       ) : (
@@ -432,6 +548,45 @@ export default function CheckoutPage() {
                     <p className="mt-0.5 text-xs text-gray-500">{option.desc}</p>
                   </button>
                 ))}
+              </section>
+            )}
+
+            {method === "DELIVERY" && (cjLoading || cjError || hasCjItems) && (
+              <section className="space-y-3 rounded-2xl border bg-white p-5">
+                <h2 className="font-bold text-gray-900">Supplier Shipping (CJ)</h2>
+                {cjLoading && <p className="text-sm text-gray-500">Getting live shipping options for your address…</p>}
+                {cjError && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">
+                    {cjError} Payment is disabled until a shipping option is available and selected.
+                  </div>
+                )}
+                {hasCjItems && !cjLoading && (cjQuote?.options || []).map((opt) => {
+                  const key = `${opt.logistic_name}|${opt.origin}`;
+                  const active = selectedShipping && `${selectedShipping.logistic_name}|${selectedShipping.origin}` === key;
+                  return (
+                    <button
+                      type="button" key={key}
+                      onClick={() => setSelectedShipping(opt)}
+                      className={`w-full rounded-xl border-2 p-4 text-left transition-colors ${active ? "border-purple-500 bg-purple-50" : "border-gray-200"}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-bold text-gray-900">🚚 {opt.logistic_name}</p>
+                        <p className="text-sm font-extrabold text-purple-700">{money(opt.total_store, store.currency_code)}</p>
+                      </div>
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        Estimated delivery: {opt.aging_label} • Ships from {opt.origin}
+                      </p>
+                    </button>
+                  );
+                })}
+                {hasCjItems && !cjLoading && !selectedShipping && !cjError && (
+                  <p className="text-xs font-bold text-amber-700">Select one shipping option to continue. Nothing is pre-selected.</p>
+                )}
+                {hasCjItems && Number(cjQuote?.merchant_delivery_fee || 0) > 0 && (
+                  <p className="text-xs text-gray-500">
+                    Plus {cjQuote?.merchant_delivery_label || "store delivery"}: {money(Number(cjQuote?.merchant_delivery_fee || 0), store.currency_code)} for the non-supplier items.
+                  </p>
+                )}
               </section>
             )}
 
@@ -484,13 +639,30 @@ export default function CheckoutPage() {
                   <span className="text-gray-500">Subtotal</span>
                   <span className="font-bold">{money(subtotal, store.currency_code)}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-500">
-                    {method === "DELIVERY" ? "Delivery" : method === "PICKUP" ? "Pickup" : "Neighbourhood delivery"}
-                    {method === "DELIVERY" && matchedZone && hasZones ? ` (${matchedZone.zone_name})` : ""}
-                  </span>
-                  <span className="font-bold">{shippingCost === 0 ? "FREE" : money(shippingCost, store.currency_code)}</span>
-                </div>
+                {method === "DELIVERY" && hasCjItems ? (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-gray-500">
+                        Supplier shipping{selectedShipping ? ` (${selectedShipping.logistic_name})` : ""}
+                      </span>
+                      <span className="font-bold">{selectedShipping ? money(cjFreight, store.currency_code) : "Select an option"}</span>
+                    </div>
+                    {Number(cjQuote?.merchant_delivery_fee || 0) > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-gray-500">{cjQuote?.merchant_delivery_label || "Store delivery"}</span>
+                        <span className="font-bold">{money(Number(cjQuote?.merchant_delivery_fee || 0), store.currency_code)}</span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">
+                      {method === "DELIVERY" ? "Delivery" : method === "PICKUP" ? "Pickup" : "Neighbourhood delivery"}
+                      {method === "DELIVERY" && matchedZone && hasZones ? ` (${matchedZone.zone_name})` : ""}
+                    </span>
+                    <span className="font-bold">{shippingCost === 0 ? "FREE" : money(shippingCost, store.currency_code)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between border-t pt-2 text-base font-extrabold">
                   <span>Total</span>
                   <span className="text-purple-700">{money(total, store.currency_code)}</span>
@@ -499,7 +671,7 @@ export default function CheckoutPage() {
 
               <button
                 type="button" onClick={() => void pay()}
-                disabled={paying || loading || cart.length === 0}
+                disabled={paying || loading || cart.length === 0 || (method === "DELIVERY" && (cjLoading || !!cjError || (hasCjItems && !selectedShipping)))}
                 className="w-full rounded-xl bg-green-600 py-4 font-extrabold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {paying ? "Redirecting to payment…" : `Pay ${money(total, store.currency_code)} securely`}
