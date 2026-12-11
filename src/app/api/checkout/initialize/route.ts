@@ -513,7 +513,7 @@ export async function POST(request: NextRequest) {
       const permitted = readCjSettings(cjConnection).allowedShippingMethods;
 
       const check = validateSelectedQuote({
-        stored: storedQuote ? { expiresAt: storedQuote.expires_at, selected: storedQuote.selected, destination: storedQuote.destination, items: storedQuote.items } : null,
+        stored: storedQuote ? { expiresAt: storedQuote.expires_at, selected: storedQuote.selected, options: storedQuote.options, destination: storedQuote.destination, items: storedQuote.items } : null,
         freshOptions: supplierQuote.options,
         freshItems: quoteItems,
         method, origin, destinationCountry: merchantCountry, permitted,
