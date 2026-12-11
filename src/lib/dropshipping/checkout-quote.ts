@@ -55,7 +55,7 @@ export type QuoteCheck =
   | { ok: false; code: 'NO_SHIPPING_OPTIONS' | 'SHIPPING_METHOD_UNAVAILABLE' | 'SHIPPING_QUOTE_CHANGED'; reason: string };
 
 export function validateSelectedQuote(input: {
-  stored: { expiresAt?: string | null; selected?: any; destination?: any; items?: any[] } | null;
+  stored: { expiresAt?: string | null; selected?: any; options?: FreightOption[]; destination?: any; items?: any[] } | null;
   freshOptions: FreightOption[];
   freshItems: Array<{ vid: string; quantity: number }>;
   method: string;
@@ -74,9 +74,18 @@ export function validateSelectedQuote(input: {
     return { ok: false, code: 'SHIPPING_METHOD_UNAVAILABLE', reason: 'The shipping method you selected is no longer available. Please choose one of the updated options and confirm again.' };
   }
   const stored = input.stored;
-  const sel = stored?.selected;
-  const samePrice = !!sel && sel.logisticName === match.logisticName && sel.origin === match.origin &&
-    Math.abs(Number(sel.totalUSD) - match.totalUSD) < 0.005;
+  // The quotation flow persists the offered options but leaves `selected` NULL
+  // (the customer chooses afterwards). Recover the saved option from stored.options
+  // by exact carrier name + warehouse origin; fall back to an explicit selected row.
+  const storedOptions: FreightOption[] = Array.isArray(stored?.options) ? (stored!.options as FreightOption[]) : [];
+  const savedOption: any =
+    storedOptions.find(
+      (o) => o.logisticName === input.method && (!input.origin || o.origin === input.origin)
+    ) ?? stored?.selected ?? null;
+  const samePrice = !!savedOption &&
+    savedOption.logisticName === match.logisticName &&
+    savedOption.origin === match.origin &&
+    Math.abs(Number(savedOption.totalUSD) - match.totalUSD) < 0.005;
   const sameDestination = stored?.destination?.countryCode === input.destinationCountry;
   const sameItems = Array.isArray(stored?.items) &&
     itemsSignature(stored!.items as any) === itemsSignature(input.freshItems);
