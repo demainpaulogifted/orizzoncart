@@ -388,6 +388,33 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Revalidate CJ stock against the supplier before accepting payment.
+    const cjStockItems = orderItems.filter((oi: any) => oi.cj_vid);
+    if (cjStockItems.length) {
+      const { fetchCjInventory, getCJAccessToken } = await import('@/lib/dropshipping/cj/server');
+      const { data: cjConn } = await supabase.from('dropshipping_connections')
+        .select('id, merchant_id, api_key, access_token, refresh_token, token_expires_at, status')
+        .eq('merchant_id', merchant.id).eq('supplier', 'cj').eq('status', 'connected').maybeSingle();
+      if (!cjConn?.api_key) return NextResponse.json({ error: 'Could not verify supplier stock. Please try again.', code: 'CJ_STOCK_UNVERIFIED' }, { status: 503 });
+      let cjToken: string;
+      try { cjToken = await getCJAccessToken(cjConn, supabase); }
+      catch { return NextResponse.json({ error: 'Could not verify supplier stock. Please try again.', code: 'CJ_STOCK_UNVERIFIED' }, { status: 503 }); }
+      const invByProduct = new Map<string, any>();
+      for (const oi of cjStockItems) {
+        const prod = validProducts.find((p: any) => p.id === oi.product_id);
+        if (!prod?.supplier_product_id) continue;
+        if (!invByProduct.has(prod.supplier_product_id)) {
+          const inv = await fetchCjInventory(prod.supplier_product_id, cjToken);
+          if (!inv) return NextResponse.json({ error: 'Could not verify supplier stock. Please try again.', code: 'CJ_STOCK_UNVERIFIED' }, { status: 503 });
+          invByProduct.set(prod.supplier_product_id, inv);
+        }
+        const available = invByProduct.get(prod.supplier_product_id).byVid.get(String(oi.cj_vid)) ?? 0;
+        if (available < oi.quantity) {
+          return NextResponse.json({ error: `Only ${Math.max(0, available)} unit(s) of ${oi.product_name} are currently available from the supplier.`, code: 'CJ_STOCK_INSUFFICIENT' }, { status: 400 });
+        }
+      }
+    }
+
     // ==========================================
     // SHIPPING / DELIVERY CALCULATION
     // ==========================================
