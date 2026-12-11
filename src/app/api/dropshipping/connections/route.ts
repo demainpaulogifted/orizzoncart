@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { getActiveMerchant } from '@/lib/active-merchant';
 import { getSupplier, isSupplierSupported, listSuppliers } from '@/lib/dropshipping/registry';
+import { encryptSecret } from '@/lib/dropshipping/cj/credentials';
 
 export async function GET() {
   const supabase = await createClient();
@@ -122,15 +123,15 @@ export async function POST(request: Request) {
   const baseRow: Record<string, unknown> = {
     merchant_id: merchant.id,
     supplier,
-    api_key: key,
-    api_secret: apiSecret || null,
+    api_key: encryptSecret(key),
+    api_secret: apiSecret ? encryptSecret(apiSecret) : null,
     status: 'connected',
   };
 
   const extendedRow: Record<string, unknown> = {
     ...baseRow,
-    access_token: connectResult.accessToken || null,
-    refresh_token: connectResult.refreshToken || null,
+    access_token: encryptSecret(connectResult.accessToken || null),
+    refresh_token: encryptSecret(connectResult.refreshToken || null),
     token_expires_at: connectResult.tokenExpiresAt || null,
     shop_id: connectResult.shopId || null,
     shop_name: connectResult.shopName,
@@ -204,4 +205,30 @@ export async function DELETE(request: Request) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   return NextResponse.json({ success: true });
+}
+
+
+export async function PATCH(request: Request) {
+  const body = await request.json().catch(() => null);
+  const supplier = typeof body?.supplier === 'string' ? body.supplier : '';
+  if (supplier !== 'cj') return NextResponse.json({ error: 'Only CJ settings are supported.' }, { status: 400 });
+
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: 'Not logged in' }, { status: 401 });
+  const merchant = await getActiveMerchant(user.id);
+  if (!merchant) return NextResponse.json({ error: 'Select your active store first.' }, { status: 404 });
+
+  const admin = createAdminClient();
+  const { data: connection } = await admin.from('dropshipping_connections')
+    .select('id, meta').eq('merchant_id', merchant.id).eq('supplier', 'cj').maybeSingle();
+  if (!connection) return NextResponse.json({ error: 'CJ connection not found.' }, { status: 404 });
+
+  const settings = { ...(connection.meta?.settings || {}) };
+  if (typeof body?.autoPayEnabled === 'boolean') settings.auto_pay_enabled = body.autoPayEnabled;
+  const { error } = await admin.from('dropshipping_connections')
+    .update({ meta: { ...(connection.meta || {}), settings } })
+    .eq('id', connection.id).eq('merchant_id', merchant.id);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ success: true, settings });
 }

@@ -11,6 +11,9 @@ import {
 import { resolveMerchantProvider, validateProviderSupport } from '@/lib/payments/provider-capabilities';
 import { initializeFlutterwavePayment } from '@/lib/payments/flutterwave-engine';
 import { getPayPalToken, createPayPalOrder, type PayPalEnv } from '@/lib/payments/paypal-engine';
+import { quoteCjShipping, selectShippingOption } from '@/lib/dropshipping/freight';
+import { getExchangeRateSnapshot, convertUsd } from '@/lib/currency/exchange-rate';
+import { computeItemCostSnapshot } from '@/lib/dropshipping/pricing';
 
 export const dynamic = 'force-dynamic';
 
@@ -87,8 +90,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // [mp] NG-only gate removed; provider capabilities validated below.
-
     const expired =
       merchant.maintenance_expires_at &&
       new Date(merchant.maintenance_expires_at) < new Date();
@@ -111,7 +112,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // [mp-resolution] Load this merchant's encrypted credentials for every provider.
     const { data: creds, error: credsError } = await supabase
       .from('merchant_payment_credentials')
       .select(
@@ -231,19 +231,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const hasUnreadyPhysicalDropshipItems = validProducts.some(
+    // Only CJ dropshipping is implemented; other suppliers stay blocked.
+    const hasUnsupportedDropshipItems = validProducts.some(
       (product: any) =>
         product.supplier &&
+        product.supplier !== 'cj' &&
         product.supplier_product_id &&
         product.is_digital !== true
     );
 
-    if (hasUnreadyPhysicalDropshipItems) {
+    if (hasUnsupportedDropshipItems) {
       return NextResponse.json(
         {
           error:
-            'Supplier-shipped products are temporarily unavailable for checkout while shipping and fulfillment are being verified. Please try again later.',
-          code: 'SUPPLIER_FULFILLMENT_NOT_READY',
+            'This supplier is not yet supported for checkout. Only CJ dropshipping is currently available.',
+          code: 'SUPPLIER_NOT_SUPPORTED',
         },
         { status: 409 }
       );
@@ -348,6 +350,16 @@ export async function POST(request: NextRequest) {
           }
         : {};
 
+      const isCj = product.supplier === 'cj';
+      const cjVid = isCj ? String(selectedVariant?.vid || selectedVariant?.id || '') : '';
+      if (isCj && !cjVid) {
+        return NextResponse.json(
+          { error: 'CJ variant could not be verified for a cart item. Re-import or re-select the product.' },
+          { status: 400 }
+        );
+      }
+      const unitCostUsd = isCj ? Number(selectedVariant?.priceUSD ?? NaN) : NaN;
+
       subtotal += price * quantity;
 
       orderItems.push({
@@ -360,6 +372,12 @@ export async function POST(request: NextRequest) {
         quantity,
         unit_price: price,
         total_price: price * quantity,
+        variant_id: String(selectedVariant?.id || selectedVariant?.vid || ''),
+        variant_name: String(selectedVariant?.name || item.variant_name || ''),
+        cj_vid: cjVid || null,
+        supplier_unit_cost_usd: Number.isFinite(unitCostUsd) && unitCostUsd > 0 ? unitCostUsd : null,
+        supplier_currency: isCj ? 'USD' : null,
+        cost_status: isCj ? 'pending_fx' : 'not_applicable',
       });
     }
 
@@ -368,6 +386,33 @@ export async function POST(request: NextRequest) {
         { error: 'Your cart contains no valid products.' },
         { status: 400 }
       );
+    }
+
+    // Revalidate CJ stock against the supplier before accepting payment.
+    const cjStockItems = orderItems.filter((oi: any) => oi.cj_vid);
+    if (cjStockItems.length) {
+      const { fetchCjInventory, getCJAccessToken } = await import('@/lib/dropshipping/cj/server');
+      const { data: cjConn } = await supabase.from('dropshipping_connections')
+        .select('id, merchant_id, api_key, access_token, refresh_token, token_expires_at, status')
+        .eq('merchant_id', merchant.id).eq('supplier', 'cj').eq('status', 'connected').maybeSingle();
+      if (!cjConn?.api_key) return NextResponse.json({ error: 'Could not verify supplier stock. Please try again.', code: 'CJ_STOCK_UNVERIFIED' }, { status: 503 });
+      let cjToken: string;
+      try { cjToken = await getCJAccessToken(cjConn, supabase); }
+      catch { return NextResponse.json({ error: 'Could not verify supplier stock. Please try again.', code: 'CJ_STOCK_UNVERIFIED' }, { status: 503 }); }
+      const invByProduct = new Map<string, any>();
+      for (const oi of cjStockItems) {
+        const prod = validProducts.find((p: any) => p.id === oi.product_id);
+        if (!prod?.supplier_product_id) continue;
+        if (!invByProduct.has(prod.supplier_product_id)) {
+          const inv = await fetchCjInventory(prod.supplier_product_id, cjToken);
+          if (!inv) return NextResponse.json({ error: 'Could not verify supplier stock. Please try again.', code: 'CJ_STOCK_UNVERIFIED' }, { status: 503 });
+          invByProduct.set(prod.supplier_product_id, inv);
+        }
+        const available = invByProduct.get(prod.supplier_product_id).byVid.get(String(oi.cj_vid)) ?? 0;
+        if (available < oi.quantity) {
+          return NextResponse.json({ error: `Only ${Math.max(0, available)} unit(s) of ${oi.product_name} are currently available from the supplier.`, code: 'CJ_STOCK_INSUFFICIENT' }, { status: 400 });
+        }
+      }
     }
 
     // ==========================================
@@ -394,7 +439,6 @@ export async function POST(request: NextRequest) {
       new Intl.DisplayNames(['en'], { type: 'region' }).of(merchantCountry) ||
       merchantCountry;
 
-    // Never trust the shipping fee supplied by the browser.
     let finalShippingCost = 0;
 
     let supplierShippingCost = 0;
@@ -413,12 +457,52 @@ export async function POST(request: NextRequest) {
       (p: any) => p.supplier && p.supplier_product_id
     );
 
-    // Supplier freight is intentionally not estimated here.
-    // A verified CJ quote requires the selected variant VID and origin country.
-    // Keep supplierShippingCost at zero until that workflow is implemented.
+    // Verified CJ freight for the ACTUAL destination + immutable FX snapshot.
+    let supplierQuote: any = null;
+    let fxCostSnapshot: any = null;
+    const cjItems = orderItems.filter((oi: any) => oi.cj_vid);
 
-    // Recalculate merchant delivery charges using server-side settings.
-    if (isStandardDelivery) {
+    if (cjItems.length && (isPickup || isNeighbourhood)) {
+      return NextResponse.json(
+        { error: 'CJ dropship products require standard delivery (not pickup or local delivery).', code: 'CJ_REQUIRES_DELIVERY' },
+        { status: 400 }
+      );
+    }
+
+    if (cjItems.length && isStandardDelivery) {
+      fxCostSnapshot = await getExchangeRateSnapshot(supabase, currencyCode);
+      try {
+        supplierQuote = await quoteCjShipping(supabase, {
+          merchantId: merchant.id,
+          storeCurrency: currencyCode,
+          items: cjItems.map((oi: any) => ({ vid: oi.cj_vid, quantity: oi.quantity, product_id: oi.product_id })),
+          destination: {
+            countryCode: merchantCountry,
+            province: customer?.state || '',
+            zip: customer?.zip || customer?.postal_code || '',
+            houseNumber: '',
+          },
+        });
+      } catch (quoteError: any) {
+        return NextResponse.json(
+          { error: quoteError?.message || 'Verified supplier shipping is unavailable for this destination.', code: quoteError?.code || 'SUPPLIER_FREIGHT_UNAVAILABLE' },
+          { status: 422 }
+        );
+      }
+      const chosen = selectShippingOption(supplierQuote.options, body.supplier_shipping_method, body.supplier_origin);
+      if (!chosen) {
+        return NextResponse.json({ error: 'No verified shipping option exists for this order.', code: 'NO_SHIPPING_OPTIONS' }, { status: 422 });
+      }
+      supplierQuote.selected = chosen;
+      const freightStore = convertUsd(chosen.totalUSD, fxCostSnapshot);
+      if (freightStore == null) {
+        return NextResponse.json({ error: 'Exchange rate unavailable - supplier shipping cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE' }, { status: 422 });
+      }
+      supplierShippingCost = freightStore;
+    }
+
+    // Merchant delivery zones apply only to non-CJ orders.
+    if (isStandardDelivery && !cjItems.length) {
       const { data: zones, error: zonesError } =
         await supabase
           .from('shipping_zones')
@@ -492,17 +576,18 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Pickup and local delivery do not incur merchant standard delivery fees.
     if (isPickup || isNeighbourhood) {
       finalShippingCost = 0;
       supplierShippingCost = 0;
       selectedShippingZone = null;
     }
 
-    // Merchant delivery fees remain customer-facing.
-    // Supplier freight is tracked separately only after a verified quote.
+    // CJ orders: customer pays the verified supplier freight.
+    if (cjItems.length && isStandardDelivery && supplierQuote?.selected) {
+      finalShippingCost = supplierShippingCost;
+      shippingMethodLabel = 'CJ supplier delivery';
+    }
 
-    
     const totalAmount =
       subtotal + finalShippingCost;
 
@@ -548,12 +633,10 @@ export async function POST(request: NextRequest) {
     // CREATE ORDER
     // ==========================================
 
-    
-    // Handover Section C: Reject checkout if merchant hasn't configured shipping
     if (finalShippingCost === null || finalShippingCost === undefined || isNaN(finalShippingCost)) {
       return NextResponse.json({ error: 'Merchant shipping not configured. Please contact store.' }, { status: 400 });
     }
-    
+
     const { data: order, error: orderError } =
       await supabase
         .from('orders')
@@ -578,6 +661,12 @@ export async function POST(request: NextRequest) {
 
           supplier_shipping_cost:
             supplierShippingCost,
+
+          supplier_shipping_cost_usd: supplierQuote?.selected?.totalUSD ?? null,
+          supplier_shipping_method: supplierQuote?.selected?.logisticName ?? null,
+          supplier_shipping_quote: supplierQuote ? { selected: supplierQuote.selected, options: supplierQuote.options, fx: supplierQuote.fx, quotedAt: supplierQuote.quotedAt, expiresAt: supplierQuote.expiresAt, quoteId: supplierQuote.quoteId, destination: supplierQuote.destination } : null,
+          supplier_fx_snapshot: fxCostSnapshot,
+          shipping_country_code: merchantCountry,
 
           shipping_country: customerCountry,
 
@@ -612,10 +701,19 @@ export async function POST(request: NextRequest) {
       await supabase
         .from('order_items')
         .insert(
-          orderItems.map((item: any) => ({
-            ...item,
-            order_id: order.id,
-          }))
+          orderItems.map((item: any) => {
+            const snap = computeItemCostSnapshot(item.supplier_unit_cost_usd, item.quantity, fxCostSnapshot?.rate ?? null);
+            return {
+              ...item,
+              order_id: order.id,
+              supplier_cost_order_currency: snap.lineCostStore,
+              exchange_rate: fxCostSnapshot?.rate ?? null,
+              exchange_rate_provider: fxCostSnapshot?.provider ?? null,
+              exchange_rate_fetched_at: fxCostSnapshot?.fetched_at ?? null,
+              supplier_cost_recorded_at: item.supplier_unit_cost_usd != null ? new Date().toISOString() : null,
+              cost_status: item.cj_vid ? (snap.lineCostStore != null ? 'verified_at_checkout' : 'unresolved') : item.cost_status,
+            };
+          })
         );
 
     if (itemsError) throw itemsError;
@@ -679,10 +777,6 @@ export async function POST(request: NextRequest) {
       return paymentBody;
     };
 
-    // ==========================================
-    // INITIALIZE PAYSTACK
-    // ==========================================
-
     const failOrder = async () => {
       await supabase
         .from('orders')
@@ -691,7 +785,6 @@ export async function POST(request: NextRequest) {
         .eq('payment_status', 'pending');
     };
 
-    // [mp-init]
     if (provider === 'paystack') {
     let paystackRes = await fetch(
       'https://api.paystack.co/transaction/initialize',
@@ -711,7 +804,6 @@ export async function POST(request: NextRequest) {
     let paystackData =
       await paystackRes.json();
 
-    // Recreate split if Paystack rejects it.
     if (
       !paystackData.status &&
       splitCode &&
@@ -778,10 +870,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ==========================================
-    // SUCCESS RESPONSE
-    // ==========================================
-
     return NextResponse.json({
       authorization_url:
         paystackData.data.authorization_url,
@@ -817,7 +905,7 @@ export async function POST(request: NextRequest) {
           meta: {
             order_id: order.id,
             merchant_id: merchant.id,
-          currency_code: merchant.currency_code,
+            currency_code: merchant.currency_code,
             type: 'customer_order',
           },
         });

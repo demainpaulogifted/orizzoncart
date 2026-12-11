@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import type { Metadata } from 'next';
 import ProductDetailClient from '@/components/storefront/ProductDetailClient';
+import { resolveProductDescription } from '@/lib/products/description';
 
 export const dynamic = 'force-dynamic';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -58,6 +59,7 @@ export default async function ProductPage({ params }: { params: Promise<{ store_
 
   const product = await findProduct(admin, merchant.id, decodeURIComponent(identifier));
   if (!product) notFound();
+  product.description_html = resolveProductDescription(product).html ?? product.description_html;
   
   // Fetch review count
   const { data: reviews } = await admin.from('product_reviews').select('rating').eq('product_id', product.id).eq('is_approved', true);

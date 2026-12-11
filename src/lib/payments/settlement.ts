@@ -52,7 +52,7 @@ export async function markOrderPaid(
       const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://orizzoncart.com.ng';
       fetch(`${appUrl}/api/dropshipping/fulfill`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(process.env.CRON_SECRET ? { Authorization: `Bearer ${process.env.CRON_SECRET}` } : {}) },
         body: JSON.stringify({ orderId: full.id }),
       }).catch((e) => console.error('Auto-fulfillment failed:', e));
     }

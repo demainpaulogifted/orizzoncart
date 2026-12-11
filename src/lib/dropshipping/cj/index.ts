@@ -98,7 +98,7 @@ export const cjSupplier: DropshipSupplier = {
   id: 'cj',
   name: 'CJ Dropshipping',
   supportsSearch: true,
-  supportsUrlImport: true,
+  supportsUrlImport: false,
   supportsFulfillment: true,
 
   async connect(
@@ -134,8 +134,8 @@ export const cjSupplier: DropshipSupplier = {
       merchant.business_name ||
       'OrizzonCart Store';
 
-    const countryCode = shop?.countryCode || 'NG';
-    const currencyCode = shop?.currencyCode || 'NGN';
+    const countryCode = shop?.countryCode || String(merchant.country_code || '').toUpperCase();
+    const currencyCode = shop?.currencyCode || String(merchant.currency_code || '').toUpperCase();
 
     return {
       success: true,

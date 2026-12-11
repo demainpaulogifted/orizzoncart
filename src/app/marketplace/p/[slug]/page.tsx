@@ -8,6 +8,8 @@ import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottom
 import { TrackProductView } from '@/components/TrackProductView';
 import { MarketplaceAddToCartButton } from '@/components/marketplace/MarketplaceAddToCartButton';
 import { ProductImageGallery } from '@/components/marketplace/ProductImageGallery';
+import ProductDescription from '@/components/products/ProductDescription';
+import { resolveProductDescription } from '@/lib/products/description';
 import { insertShuffledFeedAds } from '@/lib/adsense-feed';
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 
@@ -137,13 +139,15 @@ export default async function MarketplaceProductPage({
 
   const { data: product } = await admin
     .from('products')
-    .select('id, name, slug, price, currency_code, compare_at_price, description, images, merchant_id, is_active')
+    .select('id, name, slug, price, currency_code, compare_at_price, description, description_html, images, merchant_id, is_active')
     .eq('slug', slug)
     .eq('is_active', true)
     .eq('is_digital', false)
     .maybeSingle();
 
   if (!product) notFound();
+
+  const desc = resolveProductDescription(product);
 
   const { data: merchant } = await admin
     .from('merchants')
@@ -217,8 +221,10 @@ export default async function MarketplaceProductPage({
               </Link>
             ) : null}
 
-            {product.description ? (
-              <p className="text-sm text-gray-600 whitespace-pre-wrap pt-1">{product.description}</p>
+            {(product.description || (product as any).description_html) ? (
+              <div className="pt-1">
+                <ProductDescription html={desc.html} text={desc.text} productName={product.name} />
+              </div>
             ) : null}
 
             <MarketplaceAddToCartButton

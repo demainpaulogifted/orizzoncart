@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import CjImportModal from '@/components/dashboard/CjImportModal';
 
 const SUPPLIERS = [
   {
@@ -41,6 +42,7 @@ export default function SourceProductsPage() {
   const [totalProducts, setTotalProducts] = useState(0);
   const [importing, setImporting] = useState('');
   const [importingUrl, setImportingUrl] = useState(false);
+  const [importModalProduct, setImportModalProduct] = useState<any>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -156,39 +158,8 @@ export default function SourceProductsPage() {
     return loadProducts(activeSupplier, 1);
   }
 
-  async function importProduct(p: any) {
-    const supplierCostUSD = Number(p.cost);
-    const sellingPrice = prompt(
-      `CJ supplier cost: $${Number.isFinite(supplierCostUSD) ? supplierCostUSD.toFixed(2) : 'unavailable'} USD\nEnter ONE selling price in your store currency. This same price applies to EVERY variant. Check each variant's supplier cost and your profit margin before importing:`
-    );
-    if (!sellingPrice) return;
-
-    const price = Number(sellingPrice);
-    if (!Number.isFinite(price) || price <= 0) {
-      toast.error('Enter a valid selling price greater than zero in your store currency');
-      return;
-    }
-
-    setImporting(p.supplier_product_id);
-    try {
-      const res = await fetch('/api/dropshipping/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          supplier: activeSupplier,
-          productId: p.supplier_product_id,
-          sellingPrice: price,
-          productData: p,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      toast.success('Product imported. CJ supplier cost is recorded in USD; profit will be shown after currency conversion and freight verification.');
-    } catch (e: any) {
-      toast.error(e.message);
-    } finally {
-      setImporting('');
-    }
+  function importProduct(p: any) {
+    setImportModalProduct(p);
   }
 
   const connectedSuppliers = connections.map(c => c.supplier);
@@ -347,6 +318,14 @@ export default function SourceProductsPage() {
             </button>
           )}
         </div>
+      )}
+      {importModalProduct && (
+        <CjImportModal
+          supplier={activeSupplier}
+          product={importModalProduct}
+          onClose={() => setImportModalProduct(null)}
+          onImported={() => setImportModalProduct(null)}
+        />
       )}
     </div>
   );

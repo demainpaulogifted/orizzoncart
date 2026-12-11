@@ -19,7 +19,7 @@ export default async function ProductsPage() {
 
   const merchant =
     (merchants || []).find((m: any) => m.id === activeId) ||
-    (merchants || [])[0];
+    ((merchants || []).length === 1 ? (merchants || [])[0] : undefined);
 
   const { data: products } = merchant
     ? await supabase
@@ -130,6 +130,13 @@ export default async function ProductsPage() {
                   className="flex-1 text-center px-3 py-2 bg-blue-50 text-blue-700 rounded-lg text-xs font-bold hover:bg-blue-100"
                 >
                   ✏️ Edit
+                </Link>
+
+                <Link
+                  href={`/dashboard/products/${p.id}/description`}
+                  className="flex-1 text-center px-3 py-2 bg-purple-50 text-purple-700 rounded-lg text-xs font-bold hover:bg-purple-100"
+                >
+                  ✍️ Description
                 </Link>
               </div>
             </div>
