@@ -15,6 +15,9 @@ export const dynamic = 'force-dynamic';
  * No credentials, no country selector, no invented options.
  */
 export async function POST(request: NextRequest) {
+  // Once CJ products are identified, every later error must keep has_cj_items: true
+  // so the checkout never falls back to the merchant's ordinary delivery fee.
+  let cjIdentified = false;
   try {
     const body = await request.json();
     const storeSlug = String(body?.store_slug || '').trim();
@@ -64,7 +67,7 @@ export async function POST(request: NextRequest) {
       if (!variants.length && requested) return NextResponse.json({ error: `The selected option for ${product.name} is invalid.` }, { status: 400 });
       if (product.supplier === 'cj') {
         const vid = String(variant?.vid || variant?.id || '');
-        if (!vid) return NextResponse.json({ error: 'CJ variant could not be verified for a cart item. Re-import or re-select the product.' }, { status: 400 });
+        if (!vid) return NextResponse.json({ error: 'CJ variant could not be verified for a cart item. Re-import or re-select the product.', has_cj_items: true }, { status: 400 });
         cjItems.push({ vid, quantity, product_id: product.id });
       } else if (product.is_digital !== true) {
         const price = Number(variant?.sellingPrice ?? product.price);
@@ -73,6 +76,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (!cjItems.length) return NextResponse.json({ has_cj_items: false });
+    cjIdentified = true;
 
     const { data: connection } = await admin.from('dropshipping_connections')
       .select('id, meta').eq('merchant_id', merchant.id).eq('supplier', 'cj').eq('status', 'connected').maybeSingle();
@@ -85,15 +89,15 @@ export async function POST(request: NextRequest) {
         destination: { countryCode: merchantCountry, province: state, zip },
       });
     } catch (e: any) {
-      return NextResponse.json({ error: e?.message || 'Verified supplier shipping is unavailable for this destination.', code: e?.code || 'SUPPLIER_FREIGHT_UNAVAILABLE' }, { status: 422 });
+      return NextResponse.json({ error: e?.message || 'Verified supplier shipping is unavailable for this destination.', code: e?.code || 'SUPPLIER_FREIGHT_UNAVAILABLE', has_cj_items: true }, { status: 422 });
     }
 
     const filtered = filterPermittedOptions(quote.options, permitted);
     if (!filtered.length) {
-      return NextResponse.json({ error: 'No CJ shipping method is available for this destination with your current selection. Delivery is unavailable.', code: 'NO_SHIPPING_OPTIONS' }, { status: 422 });
+      return NextResponse.json({ error: 'No CJ shipping method is available for this destination with your current selection. Delivery is unavailable.', code: 'NO_SHIPPING_OPTIONS', has_cj_items: true }, { status: 422 });
     }
     const options = toCustomerOptions(filtered, quote.fx);
-    if (!options) return NextResponse.json({ error: 'Exchange rate unavailable - supplier shipping cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE' }, { status: 422 });
+    if (!options) return NextResponse.json({ error: 'Exchange rate unavailable - supplier shipping cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE', has_cj_items: true }, { status: 422 });
 
     // Merchant delivery fee applies only to the non-CJ physical part of a mixed cart.
     let merchantFee: number | null = 0;
@@ -104,7 +108,7 @@ export async function POST(request: NextRequest) {
         if (!state) { merchantFee = null; merchantLabel = 'Enter your state to calculate the store delivery fee'; }
         else {
           const zone = getShippingZoneForState(zones, state);
-          if (!zone) return NextResponse.json({ error: 'This merchant does not currently deliver to your selected state.' }, { status: 400 });
+          if (!zone) return NextResponse.json({ error: 'This merchant does not currently deliver to your selected state.', has_cj_items: true }, { status: 400 });
           merchantFee = getShippingZoneFee(zone, nonCjPhysicalSubtotal);
           merchantLabel = zone.zone_name || merchantLabel;
         }
@@ -112,7 +116,7 @@ export async function POST(request: NextRequest) {
         const legacyFlatFee = merchantCountry === 'NG' ? null : 0;
         const configured = merchant.shipping_flat_fee == null ? legacyFlatFee : Number(merchant.shipping_flat_fee);
         if (configured === null || !Number.isFinite(configured) || configured < 0) {
-          return NextResponse.json({ error: 'Merchant shipping not configured. Please contact store.' }, { status: 400 });
+          return NextResponse.json({ error: 'Merchant shipping not configured. Please contact store.', has_cj_items: true }, { status: 400 });
         }
         merchantFee = configured;
       }
@@ -132,6 +136,9 @@ export async function POST(request: NextRequest) {
     });
   } catch (e: any) {
     console.error('Shipping options error:', e);
-    return NextResponse.json({ error: e?.message || 'Could not quote shipping.' }, { status: 500 });
+    return NextResponse.json(
+      { error: e?.message || 'Could not quote shipping.', ...(cjIdentified ? { has_cj_items: true } : {}) },
+      { status: 500 }
+    );
   }
 }
