@@ -422,10 +422,7 @@ export default async function MarketplacePage() {
                           {Number(p.price).toLocaleString()}
                         </p>
 
-                        <ProductCardAddButton
-                          productId={p.id}
-                          storeSlug={storeSlug || ''}
-                        />
+                        <ProductCardAddButton productId={p.id} storeSlug={storeSlug || ''} productSlug={p.slug} />
 
                         <p className="text-[10px] text-gray-400 truncate">
                           🏪 {p.merchant && p.merchant.store_name}
@@ -494,10 +491,7 @@ export default async function MarketplacePage() {
                           {Number(p.price).toLocaleString()}
                         </p>
 
-                        <ProductCardAddButton
-                          productId={p.id}
-                          storeSlug={storeSlug || ''}
-                        />
+                        <ProductCardAddButton productId={p.id} storeSlug={storeSlug || ''} productSlug={p.slug} />
 
                         <p className="text-[10px] text-gray-400 truncate">
                           🏪 {p.merchant && p.merchant.store_name}

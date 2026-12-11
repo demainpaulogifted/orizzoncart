@@ -1,42 +1,20 @@
 'use client';
 
-import { useState } from 'react';
-import { addSharedCartItem } from '@/lib/marketplace-cart-client';
+import Link from 'next/link';
 
 export function ProductCardAddButton({
-  productId,
-  storeSlug,
+  productSlug,
 }: {
   productId: string;
   storeSlug: string;
+  productSlug: string;
 }) {
-  const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
-
-  async function onAdd(e: React.MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!productId || !storeSlug || loading) return;
-    setLoading(true);
-    try {
-      await addSharedCartItem(storeSlug, productId, 1);
-      setDone(true);
-      setTimeout(() => setDone(false), 1200);
-    } catch {
-      /* ignore */
-    } finally {
-      setLoading(false);
-    }
-  }
-
   return (
-    <button
-      type="button"
-      onClick={onAdd}
-      aria-label="Add to cart"
-      className="w-full mt-2 rounded-lg bg-purple-700 hover:bg-purple-800 text-white py-2.5 text-xs font-bold flex items-center justify-center gap-2 active:scale-95"
+    <Link
+      href={`/marketplace/p/${productSlug}`}
+      className="w-full mt-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 py-2.5 text-xs font-bold flex items-center justify-center gap-2 active:scale-95 transition"
     >
-      {loading ? 'Adding…' : done ? '✓ Added to cart' : '🛒 Add to cart'}
-    </button>
+      View product →
+    </Link>
   );
 }
