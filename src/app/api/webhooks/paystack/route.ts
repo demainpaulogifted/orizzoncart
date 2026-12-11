@@ -486,7 +486,7 @@ export async function POST(request: NextRequest) {
 
       fetch(`${appUrl}/api/dropshipping/fulfill`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(process.env.CRON_SECRET ? { Authorization: `Bearer ${process.env.CRON_SECRET}` } : {}) },
         body: JSON.stringify({ orderId: order.id }),
       }).catch((error) =>
         console.error('Auto-fulfillment failed:', error)

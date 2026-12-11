@@ -12,3 +12,11 @@ export function totalStock(variants: any[]): number {
 export function shouldSyncDescription(metadata: any): boolean {
   return metadata?.description_merchant_edited !== true;
 }
+
+export function variantAvailability(byVid: Map<string, number>, vid: string): number {
+  const n = byVid.get(String(vid));
+  return n != null ? Math.max(0, Math.floor(n)) : 0;
+}
+export function hasSufficientStock(byVid: Map<string, number>, vid: string, quantity: number): boolean {
+  return variantAvailability(byVid, vid) >= quantity;
+}
