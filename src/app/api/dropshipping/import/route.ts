@@ -2,391 +2,154 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { getActiveMerchant } from '@/lib/active-merchant';
-
-const CJ_API = 'https://developers.cjdropshipping.com/api2.0/v1';
+import { getCJAccessToken, fetchCjProductDetail, fetchCjProductSpecs, fetchCjInventory } from '@/lib/dropshipping/cj/server';
+import { normalizeCjVariants, resolveVariantPricing, validateStoreLocale, computeVariantMargin } from '@/lib/dropshipping/pricing';
+import { getExchangeRateSnapshot } from '@/lib/currency/exchange-rate';
+import { buildCjDescriptionHtml } from '@/lib/products/description';
 
 function collectImages(value: any): string[] {
   if (!value) return [];
-
-  if (Array.isArray(value)) {
-    return value.flatMap(collectImages);
-  }
-
-  if (typeof value === 'object') {
-    return collectImages(value.url || value.imageUrl || value.bigImage || value.img);
-  }
-
+  if (Array.isArray(value)) return value.flatMap(collectImages);
+  if (typeof value === 'object') return collectImages(value.url || value.imageUrl || value.bigImage || value.img);
   if (typeof value !== 'string') return [];
-
   const input = value.trim();
   if (!input) return [];
-
-  if (input.startsWith('[') || input.startsWith('{')) {
-    try {
-      return collectImages(JSON.parse(input));
-    } catch {
-      return [];
-    }
-  }
-
-  return input
-    .split(',')
-    .map(item => item.trim())
-    .filter(item => /^https?:\/\//i.test(item));
-}
-
-async function getCJAccessToken(connection: any, admin: any) {
-  const expiry = connection.token_expires_at
-    ? Date.parse(connection.token_expires_at)
-    : 0;
-
-  if (
-    connection.access_token &&
-    Number.isFinite(expiry) &&
-    expiry > Date.now() + 300000
-  ) {
-    return connection.access_token;
-  }
-
-  async function authenticate(path: string, payload: object) {
-    const response = await fetch(`${CJ_API}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      cache: 'no-store',
-    });
-
-    const data = await response.json().catch(() => ({}));
-    return { response, data };
-  }
-
-  let result = connection.refresh_token
-    ? await authenticate('/authentication/refreshAccessToken', {
-        refreshToken: connection.refresh_token,
-      })
-    : await authenticate('/authentication/getAccessToken', {
-        apiKey: connection.api_key,
-      });
-
-  if (
-    (!result.response.ok || result.data.code !== 200 ||
-      !result.data.data?.accessToken) &&
-    connection.refresh_token
-  ) {
-    result = await authenticate('/authentication/getAccessToken', {
-      apiKey: connection.api_key,
-    });
-  }
-
-  if (
-    !result.response.ok ||
-    result.data.code !== 200 ||
-    !result.data.data?.accessToken
-  ) {
-    throw new Error(result.data.message || 'CJ authentication failed.');
-  }
-
-  const tokenData = result.data.data;
-  const expiryValue = tokenData.accessTokenExpiryDate;
-  const expiryDate = expiryValue && Number.isFinite(Date.parse(expiryValue))
-    ? new Date(expiryValue).toISOString()
-    : null;
-
-  const { error } = await admin
-    .from('dropshipping_connections')
-    .update({
-      access_token: tokenData.accessToken,
-      refresh_token: tokenData.refreshToken || connection.refresh_token || null,
-      token_expires_at: expiryDate,
-      last_verified_at: new Date().toISOString(),
-    })
-    .eq('id', connection.id)
-    .eq('merchant_id', connection.merchant_id);
-
-  if (error) throw new Error('Could not save CJ authentication credentials.');
-
-  return tokenData.accessToken;
-}
-
-async function fetchCJProduct(productId: string, token: string) {
-  const response = await fetch(`${CJ_API}/product/productDetail/query`, {
-    method: 'POST',
-    headers: {
-      'CJ-Access-Token': token,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({ id: productId }),
-    cache: 'no-store',
-  });
-
-  const result = await response.json().catch(() => ({}));
-
-  if (!response.ok || result.code !== 200 || !result.data) {
-    throw new Error(result.message || 'CJ could not verify this product.');
-  }
-
-  const product = result.data;
-
-  if (String(product.id || '') !== productId) {
-    throw new Error('CJ product ID verification failed.');
-  }
-
-  if (String(product.saleStatus) !== '3') {
-    throw new Error('This CJ product is not currently approved for sale.');
-  }
-
-  return product;
+  if (input.startsWith('[') || input.startsWith('{')) { try { return collectImages(JSON.parse(input)); } catch { return []; } }
+  return input.split(',').map((s) => s.trim()).filter((s) => /^https?:\/\//i.test(s));
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => null);
-
-    const productId = typeof body?.productId === 'string'
-      ? body.productId.trim()
-      : '';
-
-    const supplier = typeof body?.supplier === 'string'
-      ? body.supplier.trim().toLowerCase()
-      : '';
-
-    const sellingPrice = Number(body?.sellingPrice);
-
+    const productId = typeof body?.productId === 'string' ? body.productId.trim() : '';
+    const supplier = typeof body?.supplier === 'string' ? body.supplier.trim().toLowerCase() : '';
+    const publish = body?.publish === true;
+    // Browser-supplied descriptions are NEVER trusted at import - CJ is the only source.
     if (supplier !== 'cj' || !productId || productId.length > 200) {
-      return NextResponse.json(
-        { error: 'A valid CJ product ID is required.' },
-        { status: 400 }
-      );
-    }
-
-    if (!Number.isFinite(sellingPrice) || sellingPrice <= 0) {
-      return NextResponse.json(
-        { error: 'Enter a valid selling price.' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'A valid CJ product ID is required.' }, { status: 400 });
     }
 
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Not logged in.' }, { status: 401 });
-    }
-
+    if (!user) return NextResponse.json({ error: 'Not logged in.' }, { status: 401 });
     const merchant = await getActiveMerchant(user.id);
-
-    if (!merchant) {
-      return NextResponse.json({ error: 'No active store was found.' }, { status: 404 });
-    }
+    if (!merchant) return NextResponse.json({ error: 'Select your active store first (store switcher).' }, { status: 404 });
+    const locale = validateStoreLocale(merchant);
+    if ('error' in locale) return NextResponse.json({ error: locale.error }, { status: 422 });
 
     const admin = createAdminClient();
-
-    const { data: connection, error: connectionError } = await admin
-      .from('dropshipping_connections')
+    const { data: connection, error: connectionError } = await admin.from('dropshipping_connections')
       .select('id, merchant_id, api_key, access_token, refresh_token, token_expires_at, status')
-      .eq('merchant_id', merchant.id)
-      .eq('supplier', 'cj')
-      .eq('status', 'connected')
-      .maybeSingle();
-
-    if (connectionError || !connection?.api_key ||
-        connection.api_key === 'estimation-mode') {
-      return NextResponse.json(
-        { error: 'Connect a valid CJ API account before importing products.' },
-        { status: 409 }
-      );
+      .eq('merchant_id', merchant.id).eq('supplier', 'cj').eq('status', 'connected').maybeSingle();
+    if (connectionError || !connection?.api_key || connection.api_key === 'estimation-mode') {
+      return NextResponse.json({ error: 'Connect a valid CJ API account before importing products.' }, { status: 409 });
     }
 
-    const { data: existing, error: duplicateError } = await admin
-      .from('products')
-      .select('id')
-      .eq('merchant_id', merchant.id)
-      .eq('supplier', 'cj')
-      .eq('supplier_product_id', productId)
-      .maybeSingle();
-
-    if (duplicateError) {
-      return NextResponse.json(
-        { error: 'Could not check existing imports.' },
-        { status: 500 }
-      );
-    }
-
-    if (existing) {
-      return NextResponse.json(
-        { error: 'This CJ product is already imported into this store.' },
-        { status: 409 }
-      );
-    }
+    const { data: existing, error: duplicateError } = await admin.from('products').select('id')
+      .eq('merchant_id', merchant.id).eq('supplier', 'cj').eq('supplier_product_id', productId).maybeSingle();
+    if (duplicateError) return NextResponse.json({ error: 'Could not check existing imports.' }, { status: 500 });
+    if (existing) return NextResponse.json({ error: 'This CJ product is already imported into this store.' }, { status: 409 });
 
     const token = await getCJAccessToken(connection, admin);
-    const cj = await fetchCJProduct(productId, token);
+    const cj = await fetchCjProductDetail(productId, token);
+    const specs = await fetchCjProductSpecs(productId, token);
+    const inventory = await fetchCjInventory(productId, token);
 
-    const variantsSource = Array.isArray(cj.stanProducts)
-      ? cj.stanProducts
-      : [];
-
-    const variants = variantsSource.slice(0, 200).map((variant: any) => ({
-      id: String(variant.id || ''),
-      vid: String(variant.id || ''),
-      pid: String(variant.pid || productId),
-      sku: String(variant.sku || ''),
-      name: String(variant.nameen || ''),
-      variantKey: String(variant.variantkey || ''),
-      priceUSD: Number(variant.sellprice || 0),
-      sellingPrice,
-      inventory: Number(variant.totalInventory || 0),
-      image: /^https?:\/\//i.test(String(variant.img || ''))
-        ? variant.img
-        : null,
-      weight: Number(variant.weight || 0),
-    }));
-
-    const prices = variants
-      .map((variant: any) => variant.priceUSD)
-      .filter((price: number) => Number.isFinite(price) && price > 0);
-
-    const fallbackCost = Number(cj.sellprice || 0);
-    const supplierCostUSD = prices.length
-      ? Math.min(...prices)
-      : fallbackCost;
-
-    if (!Number.isFinite(supplierCostUSD) || supplierCostUSD <= 0) {
-      return NextResponse.json(
-        { error: 'CJ did not return a valid supplier price. Product was not imported.' },
-        { status: 422 }
-      );
+    let variants = normalizeCjVariants(cj, specs, inventory?.byVid);
+    if (!variants.length) return NextResponse.json({ error: 'CJ returned no product variants. Product was not imported.' }, { status: 422 });
+    if (!variants.some((v) => v.priceUSD > 0)) {
+      return NextResponse.json({ error: 'CJ did not return a valid supplier price. Product was not imported.' }, { status: 422 });
     }
 
-    if (!variants.length) {
-      return NextResponse.json(
-        { error: 'CJ returned no product variants. Product was not imported.' },
-        { status: 422 }
-      );
-    }
+    const priced = resolveVariantPricing(variants, body?.pricing);
+    if ('error' in priced) return NextResponse.json({ error: priced.error }, { status: 422 });
+    variants = priced.variants;
 
-    const title = String(cj.nameen || cj.name || '').trim().slice(0, 500);
+    const title = String(cj.nameen || cj.productNameEn || specs?.productNameEn || '').trim().slice(0, 500);
+    if (!title) return NextResponse.json({ error: 'CJ returned no product title.' }, { status: 422 });
 
-    if (!title) {
-      return NextResponse.json(
-        { error: 'CJ returned no product title.' },
-        { status: 422 }
-      );
-    }
+    const fx = await getExchangeRateSnapshot(admin, locale.currency);
+    const margins = variants.map((v) => ({ vid: v.vid, ...computeVariantMargin(v.sellingPrice, v.priceUSD, fx?.rate ?? null) }));
 
     const images = [...new Set([
-      ...collectImages(cj.newImgList),
-      ...collectImages(cj.bigimg),
-      ...collectImages(cj.img),
-      ...variants.map((variant: any) => variant.image).filter(Boolean),
-    ])].slice(0, 50).map(url => ({ url }));
-
+      ...collectImages(cj.newImgList), ...collectImages(cj.bigimg), ...collectImages(cj.img),
+      ...collectImages(specs?.productImageSet), ...collectImages(specs?.bigImage),
+      ...variants.map((v) => v.image).filter(Boolean) as string[],
+    ])].slice(0, 50).map((url) => ({ url }));
     const videos = collectImages(cj.videoList).slice(0, 10);
+    const totalInventory = variants.reduce((s, v) => s + Math.max(0, v.inventory), 0);
+    const categoryParts = String(cj.category || specs?.categoryName || '').split(/[>/]/);
+    const category = categoryParts[categoryParts.length - 1]?.trim() || 'General';
+    const origins = [...new Set([...(inventory?.origins || []), ...variants.map((v) => v.countryCode).filter(Boolean) as string[]])];
 
-    const inventory = variants.reduce(
-      (total: number, variant: any) => total + Math.max(0, variant.inventory),
-      0
+    const description = buildCjDescriptionHtml(
+      { ...cj, ...(specs || {}), description: cj.description || specs?.description },
+      { productName: title, images: images.map((i) => i.url) }
     );
 
-    const categoryParts = String(cj.category || '').split('>');
-    const category = categoryParts[categoryParts.length - 1]?.trim() || 'General';
-
-    const slugBase = title
-      .toLowerCase()
-      .normalize('NFKD')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 90) || 'cj-product';
-
+    const slugBase = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90) || 'cj-product';
     const slug = `${slugBase}-${crypto.randomUUID().slice(0, 8)}`;
+    const cheapestCost = Math.min(...variants.filter((v) => v.priceUSD > 0).map((v) => v.priceUSD));
+    const complete = variants.every((v) => Number(v.sellingPrice) > 0) && images.length > 0;
+    const isActive = publish && complete;
 
     const metadata = {
-      source: 'cj-dropshipping',
-      supplier: 'cj',
-      supplier_product_id: productId,
-      supplier_sku: String(cj.sku || ''),
+      source: 'cj-dropshipping', supplier: 'cj', supplier_product_id: productId,
+      supplier_sku: String(cj.sku || specs?.productSku || ''),
       supplier_cost_currency: 'USD',
-      supplier_product_properties: Array.isArray(cj.productProEnSet)
-        ? cj.productProEnSet
-            .filter((value: any) => typeof value === 'string' && value.trim())
-            .map((value: string) => value.trim())
-        : [],
+      supplier_product_properties: Array.isArray(cj.productProEnSet) ? cj.productProEnSet.filter((v: any) => typeof v === 'string' && v.trim()) : [],
       supplier_cost_verified_at: new Date().toISOString(),
-      supplier_videos: videos,
-      supplier_category: category,
-      supplier_sale_status: String(cj.saleStatus),
-      supplier_inventory: inventory,
+      supplier_videos: videos, supplier_category: category,
+      supplier_sale_status: String(cj.saleStatus ?? cj.status ?? '3'),
+      supplier_inventory: totalInventory,
       supplier_shop_name: String(cj.shop_name || cj.supplierNameEn || ''),
+      warehouse_origins: origins,
+      supplier_warehouse_inventory: inventory?.rows || [],
+      pricing_mode: body?.pricing?.mode === 'per-variant' ? 'per-variant' : 'uniform',
+      exchange_rate_snapshot: fx,
+      variant_margins: margins,
+      margin_status: fx ? 'computed' : 'unknown_fx_unavailable',
       imported_at: new Date().toISOString(),
+      review_status: isActive ? 'published' : 'draft',
     };
 
-    const { data: product, error: insertError } = await admin
-      .from('products')
-      .insert({
-        merchant_id: merchant.id,
-        name: title,
-        slug,
-        description: String(cj.description || ''),
-        price: sellingPrice,
-        compare_at_price: sellingPrice,
-        sku: String(cj.sku || '').slice(0, 150) || null,
-        inventory_quantity: inventory,
-        stock: inventory,
-        track_inventory: true,
-        is_active: true,
-        is_digital: false,
-        requires_shipping: true,
-        category: category.slice(0, 200),
-        images,
-        variants,
-        options: [],
-        supplier: 'cj',
-        supplier_product_id: productId,
-        supplier_cost: supplierCostUSD,
-        supplier_shipping_cost: 0,
-        currency_code: String(merchant.currency_code || 'NGN').toUpperCase(),
-        metadata,
-        auto_sync_price: false,
-        auto_sync_stock: true,
-      })
-      .select('id, name, slug, price, currency_code, supplier_product_id, supplier_cost')
-      .single();
+    const { data: product, error: insertError } = await admin.from('products').insert({
+      merchant_id: merchant.id, name: title, slug,
+      description: description.text,
+      description_html: description.html,
+      description_original: String(cj.description ?? specs?.description ?? ''),
+      description_format: 'html',
+      price: Math.min(...variants.map((v) => Number(v.sellingPrice))),
+      compare_at_price: null,
+      sku: String(cj.sku || specs?.productSku || '').slice(0, 150) || null,
+      inventory_quantity: totalInventory, stock: totalInventory, track_inventory: true,
+      is_active: isActive, is_digital: false, requires_shipping: true,
+      category: category.slice(0, 200), images, variants, options: [],
+      supplier: 'cj', supplier_product_id: productId,
+      supplier_cost: cheapestCost, supplier_shipping_cost: 0,
+      currency_code: locale.currency, metadata,
+      auto_sync_price: false, auto_sync_stock: true,
+    }).select('id, name, slug, price, currency_code, supplier_product_id, supplier_cost, is_active').single();
 
     if (insertError) {
+      if (insertError.code === '23505') return NextResponse.json({ error: 'This product has already been imported.' }, { status: 409 });
       console.error('[dropshipping/import] Insert failed:', insertError);
-
-      if (insertError.code === '23505') {
-        return NextResponse.json(
-          { error: 'This product has already been imported.' },
-          { status: 409 }
-        );
-      }
-
-      return NextResponse.json(
-        { error: 'Product import failed. Please try again.' },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: 'Product import failed. Please try again.' }, { status: 500 });
     }
 
     return NextResponse.json({
-      success: true,
-      product,
+      success: true, product,
       imported: {
-        verifiedByCJ: true,
-        images: images.length,
-        variants: variants.length,
-        supplierCostCurrency: 'USD',
-        storeCurrency: product.currency_code,
-        shipping: 'Must be calculated separately using a CJ shipping quote.',
+        verifiedByCJ: true, images: images.length, variants: variants.length,
+        supplierCostCurrency: 'USD', storeCurrency: product.currency_code,
+        published: isActive,
+        reviewUrl: `/dashboard/products/${product.id}/description`,
+        margins, fx,
+        shipping: 'Real CJ freight is quoted at checkout for the customer destination.',
       },
     });
   } catch (error: any) {
     console.error('[dropshipping/import] Error:', error?.message || error);
-
-    return NextResponse.json(
-      { error: error?.message || 'CJ product import failed.' },
-      { status: 502 }
-    );
+    return NextResponse.json({ error: error?.message || 'CJ product import failed.' }, { status: 502 });
   }
 }
