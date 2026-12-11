@@ -1,0 +1,92 @@
+/**
+ * Pure customer-quote helpers: same FX snapshot for every option, aging shown
+ * in days only when CJ's returned value supports it, and strict reconfirmation
+ * when a quote expires or changes. Browser-supplied amounts are never trusted.
+ */
+import type { FreightOption } from '@/lib/dropshipping/freight';
+import { isQuoteFresh } from '@/lib/dropshipping/freight';
+import { filterPermittedOptions } from '@/lib/dropshipping/shipping-settings';
+import { convertUsd, round2, type FxSnapshot } from '@/lib/currency/exchange-rate';
+
+export interface CustomerShippingOption {
+  logistic_name: string;
+  origin: string;
+  aging: string;
+  aging_label: string;
+  total_usd: number;
+  total_store: number;
+  price_usd: number;
+  taxes_fee_usd: number;
+  clearance_fee_usd: number;
+  source: string;
+}
+
+export function formatAging(aging: unknown): string {
+  const raw = String(aging ?? '').trim();
+  const range = raw.match(/^(\d+)\s*-\s*(\d+)$/);
+  if (range) return `${range[1]}-${range[2]} days`;
+  const single = raw.match(/^(\d+)$/);
+  if (single) return `${single[1]} days`;
+  return raw || 'Delivery estimate unavailable';
+}
+
+/** Every option converted with the SAME recorded FX snapshot. Null when FX unavailable. */
+export function toCustomerOptions(options: FreightOption[], fx: FxSnapshot | null): CustomerShippingOption[] | null {
+  if (!fx) return null;
+  const out: CustomerShippingOption[] = [];
+  for (const o of options) {
+    const total = convertUsd(o.totalUSD, fx);
+    if (total == null) return null;
+    out.push({
+      logistic_name: o.logisticName, origin: o.origin, aging: o.aging,
+      aging_label: formatAging(o.aging), total_usd: o.totalUSD, total_store: total,
+      price_usd: o.priceUSD, taxes_fee_usd: o.taxesFeeUSD, clearance_fee_usd: o.clearanceFeeUSD, source: o.source,
+    });
+  }
+  return out;
+}
+
+export function itemsSignature(items: Array<{ vid: string; quantity: number }>): string {
+  return items.map((i) => `${i.vid}:${i.quantity}`).sort().join('|');
+}
+
+export type QuoteCheck =
+  | { ok: true; selected: FreightOption }
+  | { ok: false; code: 'NO_SHIPPING_OPTIONS' | 'SHIPPING_METHOD_UNAVAILABLE' | 'SHIPPING_QUOTE_CHANGED'; reason: string };
+
+export function validateSelectedQuote(input: {
+  stored: { expiresAt?: string | null; selected?: any; destination?: any; items?: any[] } | null;
+  freshOptions: FreightOption[];
+  freshItems: Array<{ vid: string; quantity: number }>;
+  method: string;
+  origin?: string | null;
+  destinationCountry: string;
+  permitted: string[] | null;
+}): QuoteCheck {
+  const permittedOptions = filterPermittedOptions(input.freshOptions, input.permitted);
+  if (!permittedOptions.length) {
+    return { ok: false, code: 'NO_SHIPPING_OPTIONS', reason: 'CJ has no permitted shipping method for this destination and quantity. Delivery is unavailable and payment cannot proceed.' };
+  }
+  const match = permittedOptions.find(
+    (o) => o.logisticName === input.method && (!input.origin || o.origin === input.origin)
+  );
+  if (!match) {
+    return { ok: false, code: 'SHIPPING_METHOD_UNAVAILABLE', reason: 'The shipping method you selected is no longer available. Please choose one of the updated options and confirm again.' };
+  }
+  const stored = input.stored;
+  const sel = stored?.selected;
+  const samePrice = !!sel && sel.logisticName === match.logisticName && sel.origin === match.origin &&
+    Math.abs(Number(sel.totalUSD) - match.totalUSD) < 0.005;
+  const sameDestination = stored?.destination?.countryCode === input.destinationCountry;
+  const sameItems = Array.isArray(stored?.items) &&
+    itemsSignature(stored!.items as any) === itemsSignature(input.freshItems);
+  if (!stored || !isQuoteFresh(stored.expiresAt) || !samePrice || !sameDestination || !sameItems) {
+    return { ok: false, code: 'SHIPPING_QUOTE_CHANGED', reason: 'Your shipping quote expired or changed. Review the updated options and confirm again — you will not be charged a different amount silently.' };
+  }
+  return { ok: true, selected: match };
+}
+
+/** Freight is added exactly once: merchant fee (non-CJ items) + CJ freight. */
+export function combinedShippingCost(merchantFee: number, cjFreight: number): number {
+  return round2(Math.max(0, Number(merchantFee) || 0) + Math.max(0, Number(cjFreight) || 0));
+}
