@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottomNav';
 import { TrackProductView } from '@/components/TrackProductView';
-import { MarketplaceAddToCartButton } from '@/components/marketplace/MarketplaceAddToCartButton';
+import { MarketplacePurchasePanel } from '@/components/marketplace/MarketplacePurchasePanel';
 import { ProductImageGallery } from '@/components/marketplace/ProductImageGallery';
 import ProductDescription from '@/components/products/ProductDescription';
 import { resolveProductDescription } from '@/lib/products/description';
@@ -139,7 +139,7 @@ export default async function MarketplaceProductPage({
 
   const { data: product } = await admin
     .from('products')
-    .select('id, name, slug, price, currency_code, compare_at_price, description, description_html, images, merchant_id, is_active')
+    .select('id, name, slug, price, currency_code, compare_at_price, description, description_html, images, merchant_id, is_active, variants, stock')
     .eq('slug', slug)
     .eq('is_active', true)
     .eq('is_digital', false)
@@ -221,17 +221,15 @@ export default async function MarketplaceProductPage({
               </Link>
             ) : null}
 
+            <MarketplacePurchasePanel product={product} storeSlug={merchant?.store_slug || ''} currency={(product as any).currency_code} />
+
             {(product.description || (product as any).description_html) ? (
               <div className="pt-1">
                 <ProductDescription html={desc.html} text={desc.text} productName={product.name} />
               </div>
             ) : null}
 
-            <MarketplaceAddToCartButton
-              productId={product.id}
-              storeSlug={merchant?.store_slug || ''}
-              productName={product.name}
-            />
+            
           </div>
         </div>
 

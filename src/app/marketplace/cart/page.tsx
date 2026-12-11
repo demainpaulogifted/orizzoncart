@@ -376,7 +376,7 @@ export default function MarketplaceCartPage() {
                             )}
 
                             <p className="mt-0.5 text-sm font-bold text-purple-700">
-                              {formatNaira(item.price)}
+                              {formatCurrency(item.price, item.currency_code)}
                             </p>
 
                             <div className="mt-2 flex flex-wrap items-center gap-1">
@@ -437,7 +437,7 @@ export default function MarketplaceCartPage() {
 
                           <div className="shrink-0 text-right">
                             <p className="text-xs font-bold text-gray-900">
-                              {formatNaira(item.line_total)}
+                              {formatCurrency(item.line_total, item.currency_code)}
                             </p>
                           </div>
                         </div>
@@ -450,7 +450,7 @@ export default function MarketplaceCartPage() {
                       Store subtotal
                     </span>
                     <span className="font-bold text-gray-900">
-                      {formatNaira(storeSubtotal)}
+                      {formatCurrency(storeSubtotal, merchantCart.items[0]?.currency_code)}
                     </span>
                   </div>
                 </section>

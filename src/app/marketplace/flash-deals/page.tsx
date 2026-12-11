@@ -129,10 +129,7 @@ export default async function FlashDealsPage() {
                     </div>
                   </Link>
                   <div className="px-2 pb-2">
-                    <ProductCardAddButton
-                      productId={p.id}
-                      storeSlug={p.merchant?.store_slug || ''}
-                    />
+                    <ProductCardAddButton productId={p.id} storeSlug={p.merchant?.store_slug || ''} productSlug={p.slug} />
                   </div>
                 </div>
               );
