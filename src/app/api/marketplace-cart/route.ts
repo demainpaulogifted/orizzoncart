@@ -1,4 +1,3 @@
-
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdminClient } from "@/lib/supabase/admin";
@@ -94,7 +93,7 @@ async function readCart(cartId: string, countryCode: string) {
     await Promise.all([
       admin
         .from("products")
-        .select("id, name, price, images, is_digital, is_active, merchant_id, variants")
+        .select("id, name, price, images, is_digital, is_active, merchant_id, variants, supplier")
         .in("id", productIds),
       admin
         .from("merchants")
@@ -154,6 +153,7 @@ async function readCart(cartId: string, countryCode: string) {
       price,
       image: variant?.image || product.images,
       is_digital: Boolean(product.is_digital),
+      supplier: product.supplier || null,
       quantity: row.quantity,
       line_total: price * row.quantity,
     }];
@@ -330,7 +330,6 @@ export async function POST(request: NextRequest) {
 
     if (saveError) throw saveError;
 
-
     const items = await readCart(cartId, countryCode);
     const response = NextResponse.json({ items });
 
@@ -425,7 +424,6 @@ export async function PATCH(request: NextRequest) {
       if (error) throw error;
     }
 
-
     const items = await readCart(cartId, countryCode);
     const response = NextResponse.json({ items });
 
@@ -468,7 +466,6 @@ export async function DELETE(request: NextRequest) {
       .eq("variant_id", variantId);
 
     if (error) throw error;
-
 
     const items = await readCart(cartId, countryCode);
     const response = NextResponse.json({ items });
