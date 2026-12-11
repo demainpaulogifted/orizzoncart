@@ -17,8 +17,8 @@ function getResend() {
   return new Resend(key);
 }
 
-function formatNaira(amount: number) {
-  return formatCurrency(amount, "NGN");
+function formatNaira(amount: number, currency?: string | null) {
+  return formatCurrency(amount, currency || "NGN");
 }
 
 function escapeHTML(value: any): string {
@@ -125,6 +125,7 @@ function buildCustomerEmailHTML(params: {
     price: number;
     url: string;
   }[];
+  currency: string;
 }) {
   const {
     customerName,
@@ -139,7 +140,11 @@ function buildCustomerEmailHTML(params: {
     deliveryZone,
     storeName,
     suggestedProducts,
+    currency,
   } = params;
+
+  // Format every amount in the order's own currency (not always NGN).
+  const formatNaira = (amount: number) => formatCurrency(amount, currency);
 
   const itemsRows = items
     .map(
@@ -292,6 +297,7 @@ function buildMerchantEmailHTML(params: {
   orderSource: string;
   orderId: string;
   trackingNumber: string;
+  currency: string;
 }) {
   const {
     storeName,
@@ -308,7 +314,11 @@ function buildMerchantEmailHTML(params: {
     orderSource,
     orderId,
     trackingNumber,
+    currency,
   } = params;
+
+  // Format every amount in the order's own currency (not always NGN).
+  const formatNaira = (amount: number) => formatCurrency(amount, currency);
 
   const dashboardURL =
     `${APP_URL}/dashboard/orders/${encodeURIComponent(orderId)}`;
@@ -375,7 +385,6 @@ OrizzonCart • A customer placed an order on your store.
 // ==========================================
 // MAIN NOTIFICATION
 // ==========================================
-
 
 export async function sendPlatformNewStoreAlert(merchant: {
   id: string;
@@ -581,6 +590,7 @@ export async function sendOrderAlert(
   itemsSummary: string
 ) {
   const admin = createAdminClient();
+  const currency = order.currency_code || order.currency || 'NGN';
 
   // 1. PUSH NOTIFICATION
   try {
@@ -615,7 +625,7 @@ export async function sendOrderAlert(
 
       const payload = JSON.stringify({
         title: '💰 New Order!',
-        body: `${order.customer_name} paid ${formatNaira(order.total_amount)} — ${order.order_number}`,
+        body: `${order.customer_name} paid ${formatNaira(order.total_amount, currency)} — ${order.order_number}`,
         url: `/dashboard/orders/${order.id}`,
       });
 
@@ -711,6 +721,7 @@ export async function sendOrderAlert(
           deliveryZone,
           storeName: merchant.store_name,
           suggestedProducts,
+          currency,
         }),
       });
     } catch (error) {
@@ -745,6 +756,7 @@ export async function sendOrderAlert(
             orderSource,
             orderId: order.id,
             trackingNumber: order.tracking_number || '',
+            currency,
           }),
         });
 
