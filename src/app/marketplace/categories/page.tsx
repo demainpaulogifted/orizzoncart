@@ -264,10 +264,7 @@ export default async function ShopPage({
                     >
                       {formatCurrency(p.price, p.currency_code)}
                     </p>
-                    <ProductCardAddButton
-                      productId={p.id}
-                      storeSlug={(merchant && merchant.store_slug) || ''}
-                    />
+                    <ProductCardAddButton productId={p.id} storeSlug={(merchant && merchant.store_slug) || ''} productSlug={p.slug} />
                     <p className="text-[10px] text-gray-400 truncate">
                       🏪 {merchant ? merchant.store_name : ''}
                     </p>
