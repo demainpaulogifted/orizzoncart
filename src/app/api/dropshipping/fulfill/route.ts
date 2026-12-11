@@ -1,61 +1,42 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
+import { getCJAccessToken } from '@/lib/dropshipping/cj/server';
+import { runFulfillment } from '@/lib/dropshipping/fulfillment';
 
 export async function POST(request: Request) {
-  let body: any;
-
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-  }
-
+  const body = await request.json().catch(() => null);
   const orderId = typeof body?.orderId === 'string' ? body.orderId.trim() : '';
-
-  if (!orderId) {
-    return NextResponse.json({ error: 'Order ID required' }, { status: 400 });
-  }
+  if (!orderId) return NextResponse.json({ error: 'Order ID required' }, { status: 400 });
 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-
-  if (!user) {
-    return NextResponse.json({ error: 'Not logged in' }, { status: 401 });
-  }
+  if (!user) return NextResponse.json({ error: 'Not logged in' }, { status: 401 });
 
   const admin = createAdminClient();
+  const { data: order, error } = await admin.from('orders').select('*').eq('id', orderId).maybeSingle();
+  if (error) return NextResponse.json({ error: 'Could not load order' }, { status: 500 });
+  if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
 
-  const { data: order, error } = await admin
-    .from('orders')
-    .select('id, merchant_id, supplier_fulfillment_status')
-    .eq('id', orderId)
-    .maybeSingle();
+  const { data: merchant } = await admin.from('merchants').select('*').eq('id', order.merchant_id).eq('user_id', user.id).maybeSingle();
+  if (!merchant) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
 
-  if (error) {
-    return NextResponse.json({ error: 'Could not load order' }, { status: 500 });
+  const { data: connection } = await admin.from('dropshipping_connections')
+    .select('id, merchant_id, api_key, access_token, refresh_token, token_expires_at, status, meta')
+    .eq('merchant_id', merchant.id).eq('supplier', 'cj').eq('status', 'connected').maybeSingle();
+  if (!connection?.api_key || connection.api_key === 'estimation-mode') {
+    return NextResponse.json({ error: 'CJ connection not found for this store.' }, { status: 409 });
   }
 
-  if (!order) {
-    return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+  const { data: items } = await admin.from('order_items')
+    .select('*, products(supplier, supplier_product_id)').eq('order_id', orderId);
+  const flatItems = (items || []).map((i: any) => ({ ...i, supplier: i.products?.supplier || null }));
+
+  try {
+    const token = await getCJAccessToken(connection, admin);
+    const result = await runFulfillment(admin, { order, items: flatItems, merchant, connection, token, approveSupplierPayment: body?.approveSupplierPayment === true });
+    return NextResponse.json(result.body, { status: result.status });
+  } catch (error: any) {
+    return NextResponse.json({ error: error?.message || 'CJ fulfilment failed.' }, { status: 502 });
   }
-
-  const { data: merchant } = await admin
-    .from('merchants')
-    .select('id')
-    .eq('id', order.merchant_id)
-    .eq('user_id', user.id)
-    .maybeSingle();
-
-  if (!merchant) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
-  }
-
-  return NextResponse.json({
-    error: 'Supplier fulfillment is temporarily paused while the CJ API 2.0 order flow is completed.',
-    code: 'CJ_V2_FULFILLMENT_NOT_READY',
-    orderId,
-    supplierStatus: order.supplier_fulfillment_status || 'pending',
-    nextStep: 'CJ variant verification, live shipping quotation and merchant-approved order submission are required.',
-  }, { status: 409 });
 }
