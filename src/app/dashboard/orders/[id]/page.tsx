@@ -82,7 +82,7 @@ export default function OrderDetailPage() {
   const shareOrder = async () => {
     const url = `${window.location.origin}/track-order?order=${order.id}`;
 
-    const text = `Order ${order.order_number} — ${formatCurrency(order.total_amount)} — ${order.customer_name}`;
+    const text = `Order ${order.order_number} — ${formatCurrency(order.total_amount, order.currency_code || order.currency || 'NGN')} — ${order.customer_name}`;
 
     if (navigator.share) {
       try {
@@ -116,10 +116,11 @@ export default function OrderDetailPage() {
     );
   }
 
+  const currency = order.currency_code || order.currency || 'NGN';
   const action = NEXT_ACTION[order.status];
 
   const waLink = `https://wa.me/${(order.customer_phone || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-    `Hello ${order.customer_name}! 😊 Your order ${order.order_number} (${formatCurrency(Number(order.total_amount), order.currency_code || "NGN")}) is confirmed and being processed. Tracking: ${order.tracking_number}. We will update you when it's out for delivery. — ${order.merchants?.store_name || 'Our store'}`
+    `Hello ${order.customer_name}! 😊 Your order ${order.order_number} (${formatCurrency(Number(order.total_amount), currency)}) is confirmed and being processed. Tracking: ${order.tracking_number}. We will update you when it's out for delivery. — ${order.merchants?.store_name || 'Our store'}`
   )}`;
 
   const digitalFiles = (order.order_items || [])
@@ -366,7 +367,7 @@ export default function OrderDetailPage() {
             <span className="font-bold">Total</span>
 
             <span className="font-extrabold">
-              {formatCurrency(order.total_amount)}
+              {formatCurrency(order.total_amount, currency)}
             </span>
           </div>
         </div>
@@ -482,7 +483,7 @@ export default function OrderDetailPage() {
             </span>
 
             <span className="font-bold">
-              {formatCurrency(deliveryFee)}
+              {formatCurrency(deliveryFee, currency)}
             </span>
           </div>
 
@@ -494,7 +495,7 @@ export default function OrderDetailPage() {
               </span>
 
               <span className="font-bold">
-                {formatCurrency(order.supplier_shipping_cost)}
+                {formatCurrency(order.supplier_shipping_cost, currency)}
               </span>
             </div>
           )}
@@ -518,12 +519,12 @@ export default function OrderDetailPage() {
 
                 <p className="text-xs text-gray-500">
                   Qty {item.quantity} ×{' '}
-                  {formatCurrency(item.unit_price)}
+                  {formatCurrency(item.unit_price, currency)}
                 </p>
               </div>
 
               <p className="font-bold text-sm">
-                {formatCurrency(item.total_price)}
+                {formatCurrency(item.total_price, currency)}
               </p>
             </div>
           ))}
@@ -536,7 +537,7 @@ export default function OrderDetailPage() {
               </span>
 
               <span className="font-bold">
-                {formatCurrency(order.subtotal)}
+                {formatCurrency(order.subtotal, currency)}
               </span>
             </div>
 
@@ -546,7 +547,7 @@ export default function OrderDetailPage() {
               </span>
 
               <span className="font-bold">
-                {formatCurrency(order.shipping_cost)}
+                {formatCurrency(order.shipping_cost, currency)}
               </span>
             </div>
 
@@ -556,7 +557,7 @@ export default function OrderDetailPage() {
               </span>
 
               <span className="font-extrabold">
-                {formatCurrency(order.total_amount)}
+                {formatCurrency(order.total_amount, currency)}
               </span>
             </div>
           </div>
