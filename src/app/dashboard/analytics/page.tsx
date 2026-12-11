@@ -1,4 +1,3 @@
-
 'use client';
 
 import { useState, useEffect } from 'react';
@@ -96,7 +95,7 @@ export default function AnalyticsPage() {
     },
     {
       label: 'Total Sales',
-      value: formatCurrency(data.revenue || 0),
+      value: formatCurrency(data.revenue || 0, data.currency_code || 'NGN'),
       color: 'text-purple-600',
     },
     {
@@ -167,7 +166,7 @@ export default function AnalyticsPage() {
                 {item.label}
               </p>
               <p className="mt-2 text-xl font-extrabold text-gray-900">
-                {formatCurrency(item.sales || 0)}
+                {formatCurrency(item.sales || 0, data.currency_code || 'NGN')}
               </p>
               <p className="mt-1 text-xs text-gray-500">
                 {item.orders || 0} orders
