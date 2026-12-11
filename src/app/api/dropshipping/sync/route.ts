@@ -20,7 +20,7 @@ function collectImages(value: any): string[] {
 async function syncProducts(merchantId?: string) {
   const admin = createAdminClient();
   let query = admin.from('products')
-    .select('id, merchant_id, price, supplier_cost, supplier_product_id, variants, metadata, is_active, description, description_html, description_format, auto_sync_stock')
+    .select('id, name, merchant_id, price, supplier_cost, supplier_product_id, variants, metadata, is_active, description, description_html, description_format, auto_sync_stock')
     .eq('supplier', 'cj').not('supplier_product_id', 'is', null);
   if (merchantId) query = query.eq('merchant_id', merchantId);
   const { data: products, error } = await query;
