@@ -13,6 +13,7 @@ export interface SharedCartItem {
   price: number;
   image: unknown;
   is_digital: boolean;
+  supplier?: string | null;
   quantity: number;
   line_total: number;
 }
