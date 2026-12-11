@@ -113,7 +113,7 @@ export async function fetchCjInventory(productId: string, token: string): Promis
         const cc = String(w.countryCode || '').toUpperCase();
         const qty = Number(w.totalInventory); const verified = Number(w.verifiedWarehouse);
         if (!/^[A-Z]{2}$/.test(cc) || !Number.isFinite(qty) || qty < 0) continue;
-        if (verified === 1) { byVid.set(vid, (byVid.get(vid) || 0) + Math.floor(qty)); if (qty > 0) origins.add(cc); }
+        byVid.set(vid, (byVid.get(vid) || 0) + Math.floor(qty)); if (qty > 0) origins.add(cc);
         out.push({ vid, countryCode: cc, inventory: Math.floor(qty), verifiedWarehouse: verified });
       }
     }

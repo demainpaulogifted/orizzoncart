@@ -22,14 +22,14 @@ export async function PATCH(request: Request) {
 
   const admin = createAdminClient();
   const { data: product } = await admin.from('products')
-    .select('id, name, merchant_id').eq('id', productId).eq('merchant_id', merchant.id).maybeSingle();
+    .select('id, name, merchant_id, metadata').eq('id', productId).eq('merchant_id', merchant.id).maybeSingle();
   if (!product) return NextResponse.json({ error: 'Product not found in your active store.' }, { status: 404 });
 
   const { html, text } = prepareDescription(input, product.name);
   if (preview) return NextResponse.json({ html, text });
 
   const { error } = await admin.from('products')
-    .update({ description: text, description_html: html, description_format: 'html' })
+    .update({ description: text, description_html: html, description_format: 'html', metadata: { ...(product.metadata || {}), description_merchant_edited: true, description_sync: { status: 'merchant_edited', last_synced_at: new Date().toISOString() } } })
     .eq('id', productId).eq('merchant_id', merchant.id);
   if (error) return NextResponse.json({ error: 'Could not save description.' }, { status: 500 });
   return NextResponse.json({ success: true, html, text });

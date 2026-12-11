@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { getActiveMerchant } from '@/lib/active-merchant';
+import { getCJAccessToken } from '@/lib/dropshipping/cj/server';
 
 const CJ_API = 'https://developers.cjdropshipping.com/api2.0/v1';
 
@@ -140,7 +141,7 @@ export async function POST(request: Request) {
   const admin = createAdminClient();
   const { data: connection, error: connectionError } = await admin
     .from('dropshipping_connections')
-    .select('id, api_key, access_token, refresh_token, token_expires_at, status')
+    .select('id, merchant_id, api_key, access_token, refresh_token, token_expires_at, status')
     .eq('merchant_id', merchant.id)
     .eq('supplier', 'cj')
     .eq('status', 'connected')
@@ -155,10 +156,9 @@ export async function POST(request: Request) {
     }, { status: 400 });
   }
 
-  const token = await obtainAccessToken(connection, admin);
-  if (token.error || !token.accessToken) {
-    return NextResponse.json({ error: token.error || 'CJ authentication failed.' }, { status: 502 });
-  }
+  let token: string;
+  try { token = await getCJAccessToken(connection, admin); }
+  catch (e: any) { return NextResponse.json({ error: e?.message || 'CJ authentication failed.' }, { status: 502 }); }
 
   const params = new URLSearchParams({
     page: String(page),
@@ -172,7 +172,7 @@ export async function POST(request: Request) {
   try {
     response = await fetch(`${CJ_API}/product/listV2?${params.toString()}`, {
       headers: {
-        'CJ-Access-Token': token.accessToken,
+        'CJ-Access-Token': token,
         Accept: 'application/json',
       },
       cache: 'no-store',

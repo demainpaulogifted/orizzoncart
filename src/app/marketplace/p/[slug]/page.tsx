@@ -9,6 +9,7 @@ import { TrackProductView } from '@/components/TrackProductView';
 import { MarketplaceAddToCartButton } from '@/components/marketplace/MarketplaceAddToCartButton';
 import { ProductImageGallery } from '@/components/marketplace/ProductImageGallery';
 import ProductDescription from '@/components/products/ProductDescription';
+import { resolveProductDescription } from '@/lib/products/description';
 import { insertShuffledFeedAds } from '@/lib/adsense-feed';
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 
@@ -146,6 +147,8 @@ export default async function MarketplaceProductPage({
 
   if (!product) notFound();
 
+  const desc = resolveProductDescription(product);
+
   const { data: merchant } = await admin
     .from('merchants')
     .select('id, store_name, store_slug, logo_url, is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type')
@@ -220,7 +223,7 @@ export default async function MarketplaceProductPage({
 
             {(product.description || (product as any).description_html) ? (
               <div className="pt-1">
-                <ProductDescription html={(product as any).description_html} text={product.description} productName={product.name} />
+                <ProductDescription html={desc.html} text={desc.text} productName={product.name} />
               </div>
             ) : null}
 

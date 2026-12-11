@@ -162,3 +162,15 @@ export function buildCjDescriptionHtml(cj: any, opts: { productName: string; ima
   const html = sanitizeDescriptionHtml(sections.join(''), opts.productName);
   return { html, text: htmlToPlainText(html) };
 }
+
+/** Resolve a product's display description; sanitizes legacy raw-HTML descriptions at render time. */
+export function resolveProductDescription(product: any): { html: string | null; text: string } {
+  const stored = typeof product?.description_html === 'string' && product.description_html.trim() ? product.description_html : null;
+  const raw = String(product?.description ?? '');
+  if (stored) return { html: stored, text: htmlToPlainText(stored) };
+  if (looksLikeHtml(raw)) {
+    const prepared = prepareDescription(raw, product?.name || 'Product');
+    return { html: prepared.html, text: prepared.text };
+  }
+  return { html: null, text: raw };
+}
