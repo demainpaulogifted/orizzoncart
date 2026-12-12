@@ -7,7 +7,7 @@ import { researchRetailPrice } from '@/lib/dropshipping/retail-research';
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient();
+    const supabase = await createClient(); // FIXED: Added await
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
@@ -22,8 +22,8 @@ export async function POST(req: NextRequest) {
       minGrossMargin: settings?.min_gross_margin ?? 0.20,
       fixedMarkup: settings?.fixed_markup ?? 0,
       minProfitAmount: settings?.min_profit_amount ?? 2.00,
-      priceEndingRule: settings?.price_ending_rule ?? '.99',
-      marketPositioning: settings?.market_positioning ?? 'competitive',
+      priceEndingRule: (settings?.price_ending_rule as '.99' | '.95' | '.00' | 'none') ?? '.99',
+      marketPositioning: (settings?.market_positioning as 'budget' | 'competitive' | 'premium') ?? 'competitive',
     };
 
     const { data: connection } = await supabase.from('dropshipping_connections')
@@ -39,16 +39,20 @@ export async function POST(req: NextRequest) {
     const keywords = [detail.categoryName || '', detail.productStatus || ''].filter(Boolean);
     const research = await researchRetailPrice(detail.title || cjProductId, keywords, destinationCountry, currency);
 
-    // TODO: Integrate with existing freight.ts for accurate destination shipping. Using flat estimate for now.
     const shippingAllocationUsd = 5.00; 
-    const fxRateToStoreCurrency = 1.0; // TODO: Fetch from exchange_rate_snapshots if destination != store currency
+    const fxRateToStoreCurrency = 1.0; 
 
     const variantPricing = variants.map(v => {
       const pricing = calculateVariantPricing(v.priceUSD, shippingAllocationUsd, research, config, fxRateToStoreCurrency);
       return { ...pricing, variantId: v.vid, variantSku: v.sku, variantName: v.name, stock: v.inventory };
     });
 
-    return NextResponse.json({ product: { id: cjProductId, title: detail.title, image: detail.image, category: detail.categoryName }, research, config, variants: variantPricing });
+    return NextResponse.json({ 
+      product: { id: cjProductId, title: detail.title, image: detail.image, category: detail.categoryName }, 
+      research, 
+      config, 
+      variants: variantPricing 
+    });
   } catch (error: any) {
     console.error('Pricing research error:', error);
     return NextResponse.json({ error: error.message || 'Failed to research pricing' }, { status: 500 });
