@@ -1,278 +1,247 @@
 'use client';
-import { useEffect, useState } from 'react';
-import Link from 'next/link';
+
+import { useEffect, useMemo, useState } from 'react';
+import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
+import { StateMultiSelect, CountryCurrencyBadge } from '@/components/geo/LocationFields';
+import { getSubdivisions } from '@/lib/geo/subdivisions';
 
-const COUNTRY_REGIONS: Record<string, string[]> = {
-  NG: ['Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara'],
-  US: ['Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'Delaware', 'Florida', 'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine', 'Maryland', 'Massachusetts', 'Michigan', 'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada', 'New Hampshire', 'New Jersey', 'New Mexico', 'New York', 'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon', 'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota', 'Tennessee', 'Texas', 'Utah', 'Vermont', 'Virginia', 'Washington', 'West Virginia', 'Wisconsin', 'Wyoming', 'District of Columbia'],
-  GB: ['England', 'Scotland', 'Wales', 'Northern Ireland', 'Greater London', 'South East', 'South West', 'East of England', 'West Midlands', 'East Midlands', 'North West', 'North East', 'Yorkshire and the Humber'],
-  CA: ['Alberta', 'British Columbia', 'Manitoba', 'New Brunswick', 'Newfoundland and Labrador', 'Northwest Territories', 'Nova Scotia', 'Nunavut', 'Ontario', 'Prince Edward Island', 'Quebec', 'Saskatchewan', 'Yukon'],
-  MX: ['Aguascalientes', 'Baja California', 'Baja California Sur', 'Campeche', 'Chiapas', 'Chihuahua', 'Ciudad de México', 'Coahuila', 'Colima', 'Durango', 'Guanajuato', 'Guerrero', 'Hidalgo', 'Jalisco', 'México', 'Michoacán', 'Morelos', 'Nayarit', 'Nuevo León', 'Oaxaca', 'Puebla', 'Querétaro', 'Quintana Roo', 'San Luis Potosí', 'Sinaloa', 'Sonora', 'Tabasco', 'Tamaulipas', 'Tlaxcala', 'Veracruz', 'Yucatán', 'Zacatecas'],
+type Zone = {
+  id?: string;
+  zone_name: string;
+  states: string[];
+  fee: number;
+  free_shipping_threshold: number | null;
 };
 
-const CURRENCY_SYMBOLS: Record<string, string> = {
-  NGN: '₦', USD: '$', GBP: '£', CAD: 'CA$', MXN: 'MX$',
-};
+const emptyZone = (): Zone => ({ zone_name: '', states: [], fee: 0, free_shipping_threshold: null });
 
-export default function DeliveryZonesPage() {
-  const [zones, setZones] = useState<any[]>([]);
+export default function ShippingSettingsPage() {
+  const [merchant, setMerchant] = useState<any>(null);
+  const [zones, setZones] = useState<Zone[]>([]);
   const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState<any>(null);
   const [saving, setSaving] = useState(false);
-  const [countryCode, setCountryCode] = useState('NG');
-  const [currencyCode, setCurrencyCode] = useState('NGN');
+  const [mode, setMode] = useState<'flat' | 'zones'>('flat');
+  const [flatFee, setFlatFee] = useState(0);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<'name' | 'fee'>('name');
+  const [undo, setUndo] = useState<{ zone: Zone; index: number } | null>(null);
+  const [previewState, setPreviewState] = useState('');
+  const [previewSubtotal, setPreviewSubtotal] = useState(100);
 
   useEffect(() => {
-    fetchZones();
+    const load = async () => {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      const { data: merchants } = await supabase.from('merchants').select('*').eq('user_id', user?.id);
+      const list = merchants || [];
+      const cookieId = document.cookie.split(';').map((c) => c.trim()).find((c) => c.startsWith('active_merchant_id='))?.split('=')[1];
+      const active = list.find((m: any) => m.id === cookieId) || list[0];
+      if (active) {
+        setMerchant(active);
+        setMode(active.shipping_mode === 'zones' ? 'zones' : 'flat');
+        setFlatFee(Number(active.shipping_flat_fee || 0));
+        const { data } = await supabase.from('shipping_zones').select('*').eq('merchant_id', active.id).order('created_at', { ascending: true });
+        setZones((data || []).map((z: any) => ({
+          id: z.id,
+          zone_name: z.zone_name || '',
+          states: Array.isArray(z.states) ? z.states : (z.state ? [z.state] : []),
+          fee: Number(z.fee ?? z.flat_fee ?? 0),
+          free_shipping_threshold: z.free_shipping_threshold != null ? Number(z.free_shipping_threshold) : null,
+        })));
+      }
+      setLoading(false);
+    };
+    load();
   }, []);
 
-  async function fetchZones() {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/dashboard/shipping-zones');
-      const data = await res.json();
-      setZones(data.zones || []);
-      setCountryCode(data.store?.country_code || 'NG');
-      setCurrencyCode(data.store?.currency_code || 'NGN');
-    } catch (e: any) {
-      toast.error(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }
+  const country = merchant?.country_code || 'NG';
+  const currency = merchant?.currency_code || 'NGN';
+  const stateOptions = getSubdivisions(country);
 
-  function startEdit(zone?: any) {
-    setEditing(
-      zone || {
-        zone_name: '',
-        states: [],
-        flat_fee: 0,
-        free_shipping_threshold: null,
-        is_default: false,
+  const visible = useMemo(() => {
+    let list = zones.filter((z) =>
+      z.zone_name.toLowerCase().includes(query.toLowerCase()) ||
+      z.states.some((s) => s.toLowerCase().includes(query.toLowerCase())));
+    list = [...list].sort((a, b) => sort === 'name' ? a.zone_name.localeCompare(b.zone_name) : a.fee - b.fee);
+    return list;
+  }, [zones, query, sort]);
+
+  const updateZone = (idx: number, patch: Partial<Zone>) =>
+    setZones((z) => z.map((zone, i) => (i === idx ? { ...zone, ...patch } : zone)));
+
+  const addZone = () => setZones((z) => [...z, emptyZone()]);
+
+  const removeZone = (idx: number) => {
+    const zone = zones[idx];
+    setUndo({ zone, index: idx });
+    setZones((z) => z.filter((_, i) => i !== idx));
+  };
+  const restoreUndo = () => {
+    if (!undo) return;
+    setZones((z) => { const copy = [...z]; copy.splice(Math.min(undo.index, copy.length), 0, undo.zone); return copy; });
+    setUndo(null);
+  };
+
+  const previewFee = useMemo(() => {
+    if (mode === 'flat') return flatFee;
+    const zone = zones.find((z) => z.states.includes(previewState));
+    if (!zone) return null;
+    if (zone.free_shipping_threshold != null && previewSubtotal >= zone.free_shipping_threshold) return 0;
+    return zone.fee;
+  }, [mode, flatFee, zones, previewState, previewSubtotal]);
+
+  const save = async () => {
+    if (mode === 'zones') {
+      for (const z of zones) {
+        if (!z.zone_name.trim() || z.states.length === 0) {
+          toast.error('Every zone needs a name and at least one state.');
+          return;
+        }
       }
-    );
-  }
-
-  async function saveZone() {
-    if (!editing.zone_name.trim()) {
-      toast.error('Zone name is required');
-      return;
     }
-
     setSaving(true);
-    try {
-      const res = await fetch('/api/dashboard/shipping-zones', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editing),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+    const supabase = createClient();
+    const { error: mErr } = await supabase.from('merchants').update({
+      shipping_mode: mode,
+      shipping_flat_fee: mode === 'flat' ? flatFee : null,
+    }).eq('id', merchant.id);
+    if (mErr) { setSaving(false); toast.error('Could not save: ' + mErr.message); return; }
 
-      toast.success('✅ Delivery zone saved!');
-      setEditing(null);
-      fetchZones();
-    } catch (e: any) {
-      toast.error(e.message);
-    } finally {
-      setSaving(false);
+    const { data: existing } = await supabase.from('shipping_zones').select('id').eq('merchant_id', merchant.id);
+    const keepIds = zones.filter((z) => z.id).map((z) => z.id);
+    const toDelete = (existing || []).map((e: any) => e.id).filter((id: string) => !keepIds.includes(id));
+    if (toDelete.length) await supabase.from('shipping_zones').delete().in('id', toDelete);
+
+    for (const z of zones) {
+      const payload = {
+        merchant_id: merchant.id,
+        zone_name: z.zone_name,
+        states: z.states,
+        fee: z.fee,
+        free_shipping_threshold: z.free_shipping_threshold,
+      };
+      if (z.id) await supabase.from('shipping_zones').update(payload).eq('id', z.id);
+      else await supabase.from('shipping_zones').insert(payload);
     }
-  }
+    setSaving(false);
+    setUndo(null);
+    toast.success('Delivery settings saved.');
+  };
 
-  async function deleteZone(id: string) {
-    if (!confirm('Delete this delivery zone?')) return;
-
-    try {
-      const res = await fetch(`/api/dashboard/shipping-zones?id=${id}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-
-      toast.success('Zone deleted');
-      fetchZones();
-    } catch (e: any) {
-      toast.error(e.message);
-    }
-  }
+  if (loading) return <div className="p-10 text-center text-gray-500">Loading delivery settings…</div>;
+  if (!merchant) return <div className="p-10 text-center font-bold text-gray-700">No store found.</div>;
 
   return (
-    <div className="p-6 max-w-4xl mx-auto space-y-6">
-      <div>
-        <Link href="/dashboard/settings" className="text-purple-600 text-sm hover:underline">
-          ← Back to Settings
-        </Link>
-        <h1 className="text-2xl font-bold mt-2">🚚 Delivery Zones</h1>
-        <p className="text-gray-500 text-sm mt-1">
-          Create multiple delivery zones with different prices. Customers will choose a zone at checkout and pay the fee you set (or free if you enable free delivery).
-        </p>
+    <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-gray-900">Delivery Settings</h1>
+          <p className="mt-1 text-sm text-gray-500">Choose how you charge for delivery in {String(country).toUpperCase()}.</p>
+        </div>
+        <CountryCurrencyBadge country={country} currency={currency} />
       </div>
 
-      {loading ? (
-        <div className="text-center py-12 text-gray-500">Loading...</div>
-      ) : (
-        <>
-          <button
-            onClick={() => startEdit()}
-            className="px-5 py-3 bg-purple-600 text-white font-bold rounded-lg hover:bg-purple-700"
-          >
-            + Add Delivery Zone
-          </button>
+      <section className="rounded-2xl border bg-white p-5">
+        <div className="grid grid-cols-2 gap-2">
+          {(['flat', 'zones'] as const).map((m) => (
+            <button key={m} onClick={() => setMode(m)}
+              className={`rounded-xl border-2 p-4 text-left transition ${mode === m ? 'border-purple-500 bg-purple-50' : 'border-gray-200'}`}>
+              <p className="text-sm font-bold text-gray-900">{m === 'flat' ? '📦 Flat fee' : '🗺️ Zone-based'}</p>
+              <p className="mt-0.5 text-xs text-gray-500">{m === 'flat' ? 'One delivery fee everywhere.' : 'Different fee per state / region.'}</p>
+            </button>
+          ))}
+        </div>
+        {mode === 'flat' && (
+          <label className="mt-4 block">
+            <span className="mb-1 block text-xs font-bold text-gray-600">Flat delivery fee ({currency})</span>
+            <input type="number" min={0} value={flatFee} onChange={(e) => setFlatFee(Number(e.target.value))}
+              className="w-full rounded-xl bg-gray-100 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
+          </label>
+        )}
+      </section>
 
-          {zones.length === 0 ? (
-            <div className="bg-white border rounded-xl p-10 text-center">
-              <p className="text-gray-500">No delivery zones configured yet</p>
-              <p className="text-sm text-gray-400 mt-2">
-                Add your first zone so customers can select delivery options at checkout
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {zones.map((zone) => (
-                <div key={zone.id} className="bg-white border rounded-xl p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="font-bold">
-                        {zone.zone_name}
-                        {zone.is_default && (
-                          <span className="ml-2 px-2 py-0.5 bg-blue-100 text-blue-700 text-[10px] font-bold rounded-full">
-                            DEFAULT
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-xs text-gray-500">
-                        {(zone.states || []).length > 0 ? zone.states.join(', ') : 'All other regions'}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-extrabold text-purple-700">
-                        {Number(zone.flat_fee) === 0
-                          ? 'FREE'
-                          : `${CURRENCY_SYMBOLS[currencyCode] || currencyCode} ${Number(zone.flat_fee).toLocaleString()}`}
-                      </p>
-                      {zone.free_shipping_threshold && (
-                        <p className="text-[10px] text-green-600 font-bold">
-                          Free over {CURRENCY_SYMBOLS[currencyCode] || currencyCode} {Number(zone.free_shipping_threshold).toLocaleString()}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex gap-2 pt-2 border-t">
-                    <button
-                      onClick={() => startEdit(zone)}
-                      className="px-3 py-1.5 bg-blue-50 text-blue-700 text-xs font-bold rounded-lg hover:bg-blue-100"
-                    >
-                      ✏️ Edit
-                    </button>
-                    <button
-                      onClick={() => deleteZone(zone.id)}
-                      className="px-3 py-1.5 bg-red-50 text-red-700 text-xs font-bold rounded-lg hover:bg-red-100"
-                    >
-                      🗑 Delete
-                    </button>
-                  </div>
+      {mode === 'zones' && (
+        <section className="space-y-4 rounded-2xl border bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold text-gray-900">Delivery zones</h2>
+            <button onClick={addZone} className="rounded-xl bg-purple-600 px-4 py-2 text-xs font-bold text-white hover:bg-purple-700">+ Add zone</button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search zones or states…"
+              className="flex-1 rounded-xl bg-gray-100 px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
+            <select value={sort} onChange={(e) => setSort(e.target.value as any)}
+              className="rounded-xl bg-gray-100 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500">
+              <option value="name">Sort: name</option>
+              <option value="fee">Sort: fee</option>
+            </select>
+          </div>
+
+          {visible.length === 0 && <p className="text-sm text-gray-400">No zones yet. Add one to charge per state.</p>}
+
+          {visible.map((zone) => {
+            const idx = zones.indexOf(zone);
+            return (
+              <div key={zone.id || idx} className="space-y-3 rounded-xl border border-gray-200 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <input value={zone.zone_name} onChange={(e) => updateZone(idx, { zone_name: e.target.value })}
+                    placeholder="Zone name (e.g. Lagos Mainland)"
+                    className="flex-1 rounded-xl bg-gray-100 px-4 py-2 text-sm font-bold outline-none focus:ring-2 focus:ring-purple-500" />
+                  <button onClick={() => removeZone(idx)} className="text-xs font-bold text-red-600 hover:underline">Delete</button>
                 </div>
-              ))}
+                <StateMultiSelect country={country} values={zone.states} onChange={(v) => updateZone(idx, { states: v })} />
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-bold text-gray-600">Fee ({currency})</span>
+                    <input type="number" min={0} value={zone.fee} onChange={(e) => updateZone(idx, { fee: Number(e.target.value) })}
+                      className="w-full rounded-xl bg-gray-100 px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-bold text-gray-600">Free above ({currency})</span>
+                    <input type="number" min={0} value={zone.free_shipping_threshold ?? ''}
+                      onChange={(e) => updateZone(idx, { free_shipping_threshold: e.target.value === '' ? null : Number(e.target.value) })}
+                      placeholder="Optional"
+                      className="w-full rounded-xl bg-gray-100 px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
+                  </label>
+                </div>
+              </div>
+            );
+          })}
+
+          <div className="rounded-xl border border-purple-200 bg-purple-50 p-4">
+            <p className="text-xs font-bold text-purple-900">Live fee preview</p>
+            <div className="mt-2 grid grid-cols-2 gap-3">
+              {stateOptions.length > 0 ? (
+                <select value={previewState} onChange={(e) => setPreviewState(e.target.value)}
+                  className="rounded-xl bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500">
+                  <option value="">Pick a state</option>
+                  {stateOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              ) : (
+                <input value={previewState} onChange={(e) => setPreviewState(e.target.value)} placeholder="State"
+                  className="rounded-xl bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
+              )}
+              <input type="number" min={0} value={previewSubtotal} onChange={(e) => setPreviewSubtotal(Number(e.target.value))}
+                className="rounded-xl bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
             </div>
-          )}
-        </>
+            <p className="mt-2 text-sm font-extrabold text-purple-700">
+              {previewFee == null ? 'No zone covers this state.' : previewFee === 0 ? 'FREE delivery' : `${currency} ${previewFee.toLocaleString()}`}
+            </p>
+          </div>
+        </section>
       )}
 
-      {/* Edit Modal */}
-      {editing && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <h2 className="text-xl font-bold">{editing.id ? 'Edit Delivery Zone' : 'Add Delivery Zone'}</h2>
-
-            <div>
-              <label className="text-xs font-bold text-gray-600 block mb-1">Zone Name</label>
-              <input
-                value={editing.zone_name}
-                onChange={(e) => setEditing({ ...editing, zone_name: e.target.value })}
-                placeholder="e.g., Lagos, South-West, Nationwide"
-                className="w-full px-3 py-2 border rounded-lg text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs font-bold text-gray-600 block mb-1">States / Provinces / Regions Covered</label>
-              <div className="border rounded-lg p-3 max-h-48 overflow-y-auto space-y-1">
-                {(COUNTRY_REGIONS[countryCode] || []).map((state) => (
-                  <label key={state} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={(editing.states || []).includes(state)}
-                      onChange={(e) => {
-                        const newStates = e.target.checked
-                          ? [...editing.states, state]
-                          : (editing.states || []).filter((s: string) => s !== state);
-                        setEditing({ ...editing, states: newStates });
-                      }}
-                    />
-                    {state}
-                  </label>
-                ))}
-              </div>
-              <p className="text-[10px] text-gray-400 mt-1">
-                Leave empty to use this zone as a fallback for regions not covered by other zones
-              </p>
-            </div>
-
-            <div>
-              <label className="text-xs font-bold text-gray-600 block mb-1">Delivery Fee ({CURRENCY_SYMBOLS[currencyCode] || currencyCode})</label>
-              <input
-                type="number"
-                value={editing.flat_fee}
-                onChange={(e) => setEditing({ ...editing, flat_fee: Number(e.target.value) })}
-                className="w-full px-3 py-2 border rounded-lg text-sm"
-              />
-              <p className="text-[10px] text-gray-400 mt-1">Set to 0 for free delivery in this zone</p>
-            </div>
-
-            <div>
-              <label className="text-xs font-bold text-gray-600 block mb-1">
-                Free Delivery Threshold ({CURRENCY_SYMBOLS[currencyCode] || currencyCode}) – Optional
-              </label>
-              <input
-                type="number"
-                value={editing.free_shipping_threshold || ''}
-                onChange={(e) =>
-                  setEditing({
-                    ...editing,
-                    free_shipping_threshold: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-                placeholder="Enter the order total required for free delivery"
-                className="w-full px-3 py-2 border rounded-lg text-sm"
-              />
-            </div>
-
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={editing.is_default}
-                onChange={(e) => setEditing({ ...editing, is_default: e.target.checked })}
-              />
-              Make this the default zone (fallback for unmatched states)
-            </label>
-
-            <div className="flex gap-2 pt-4">
-              <button
-                onClick={saveZone}
-                disabled={saving}
-                className="flex-1 py-3 bg-purple-600 text-white font-bold rounded-lg hover:bg-purple-700 disabled:opacity-50"
-              >
-                {saving ? 'Saving...' : 'Save Zone'}
-              </button>
-              <button
-                onClick={() => setEditing(null)}
-                className="px-6 py-3 bg-gray-100 text-gray-700 font-bold rounded-lg hover:bg-gray-200"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
+      {undo && (
+        <div className="flex items-center justify-between rounded-xl border border-gray-300 bg-gray-900 px-4 py-3 text-sm text-white">
+          <span>Zone “{undo.zone.zone_name || 'Untitled'}” deleted.</span>
+          <button onClick={restoreUndo} className="font-bold text-purple-300 hover:underline">Undo</button>
         </div>
       )}
+
+      <button onClick={save} disabled={saving}
+        className="w-full rounded-xl bg-gray-900 py-4 font-extrabold text-white hover:bg-gray-800 disabled:opacity-50">
+        {saving ? 'Saving…' : 'Save delivery settings'}
+      </button>
     </div>
   );
 }
