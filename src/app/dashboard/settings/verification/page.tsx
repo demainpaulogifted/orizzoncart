@@ -1,260 +1,145 @@
 'use client';
-import { useEffect, useState } from 'react';
-import Link from 'next/link';
+
+import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
+import { StateSelect, PostalCodeInput, CountryCurrencyBadge } from '@/components/geo/LocationFields';
+import { isPostalValid, getSubdivisions } from '@/lib/geo/subdivisions';
 
-type Location = {
-  state: string;
-  city: string;
-  address: string;
-  verified?: boolean;
-};
+type Location = { address: string; city: string; state: string; postal_code?: string };
 
 export default function VerificationPage() {
   const [merchant, setMerchant] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [showAddForm, setShowAddForm] = useState(false);
 
-  const [form, setForm] = useState({
-    state: '',
-    city: '',
-    address: '',
-    cac_number: '',
-  });
+  const [state, setState] = useState('');
+  const [lga, setLga] = useState('');
+  const [address, setAddress] = useState('');
+  const [postal, setPostal] = useState('');
+  const [locations, setLocations] = useState<Location[]>([]);
 
   useEffect(() => {
+    const load = async () => {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      const { data: merchants } = await supabase.from('merchants').select('*').eq('user_id', user?.id);
+      const list = merchants || [];
+      const cookieId = document.cookie.split(';').map((c) => c.trim()).find((c) => c.startsWith('active_merchant_id='))?.split('=')[1];
+      const active = list.find((m: any) => m.id === cookieId) || list[0];
+      if (active) {
+        setMerchant(active);
+        setState(active.business_state || '');
+        setLga(active.business_lga || '');
+        setAddress(active.business_address || '');
+        setPostal(active.business_postal_code || '');
+        setLocations(Array.isArray(active.business_locations) ? active.business_locations : []);
+      }
+      setLoading(false);
+    };
     load();
   }, []);
 
-  async function load() {
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+  const country = merchant?.country_code || 'NG';
+  const currency = merchant?.currency_code || 'NGN';
+  const hasStateList = getSubdivisions(country).length > 0;
 
-    const activeMerchantId = document.cookie
-      .split('; ')
-      .find((row) => row.startsWith('active_merchant_id='))
-      ?.split('=')[1];
+  const primaryValid = useMemo(() => {
+    if (hasStateList && !state) return false;
+    if (!address.trim()) return false;
+    if (!isPostalValid(country, postal)) return false;
+    return true;
+  }, [hasStateList, state, address, postal, country]);
 
-    const { data: merchants } = await supabase
-      .from('merchants')
-      .select('*')
-      .eq('user_id', user.id);
+  const addLocation = () => setLocations((l) => [...l, { address: '', city: '', state: '', postal_code: '' }]);
+  const updateLocation = (i: number, patch: Partial<Location>) =>
+    setLocations((l) => l.map((loc, idx) => (idx === i ? { ...loc, ...patch } : loc)));
+  const removeLocation = (i: number) => setLocations((l) => l.filter((_, idx) => idx !== i));
 
-    const list = merchants || [];
-    const m = list.find((item: any) => item.id === activeMerchantId) || list[0];
-
-    if (m) {
-      setMerchant(m);
-      setForm((prev) => ({
-        ...prev,
-        cac_number: m.cac_number || '',
-      }));
-    }
-    setLoading(false);
-  }
-
-  function getLocations(): Location[] {
-    if (!merchant) return [];
-
-    if (Array.isArray(merchant.business_locations) && merchant.business_locations.length > 0) {
-      return merchant.business_locations.map((loc: any) => ({
-        state: loc.state || '',
-        city: loc.city || '',
-        address: loc.address || '',
-        verified: !!merchant.is_verified,
-      }));
-    }
-
-    return [];
-  }
-
-  const locations = getLocations();
-  const hasAnyLocation = locations.length > 0;
-
-  async function addLocation() {
-    if (!form.state.trim() || !form.city.trim() || !form.address.trim()) {
-      return toast.error('Please fill in State, LGA and Address');
-    }
-
-    setSaving(true);
-    const supabase = createClient();
-
-    const currentLocations = getLocations().map((l) => ({
-      state: l.state,
-      city: l.city,
-      address: l.address,
-    }));
-
-    const newLocation = {
-      state: form.state.trim(),
-      city: form.city.trim(),
-      address: form.address.trim(),
-    };
-
-    const updatedLocations = [...currentLocations, newLocation];
-
-    // ONLY update columns that exist in the database
-    const { error } = await supabase
-      .from('merchants')
-      .update({
-        business_locations: updatedLocations,
-        cac_number: form.cac_number.trim() || null,
-      })
-      .eq('id', merchant.id);
-
-    setSaving(false);
-
-    if (error) {
-      toast.error(error.message);
+  const save = async () => {
+    if (!primaryValid) {
+      toast.error('Complete your business state, address and a valid postal code first.');
       return;
     }
+    for (const loc of locations) {
+      if (!loc.address.trim() || !isPostalValid(country, loc.postal_code || '')) {
+        toast.error('Every additional location needs an address and a valid postal code.');
+        return;
+      }
+    }
+    setSaving(true);
+    const supabase = createClient();
+    const { error } = await supabase.from('merchants').update({
+      business_state: state,
+      business_lga: lga,
+      business_address: address,
+      business_postal_code: postal,
+      business_locations: locations,
+    }).eq('id', merchant.id);
+    setSaving(false);
+    if (error) toast.error('Could not save: ' + error.message);
+    else toast.success('Business location saved. Verification review updated.');
+  };
 
-    toast.success('✅ Location added! Waiting for admin approval.');
-    setShowAddForm(false);
-    setForm({
-      state: '',
-      city: '',
-      address: '',
-      cac_number: form.cac_number,
-    });
-    load();
-  }
-
-  if (loading) {
-    return <div className="p-10 text-center text-gray-500">Loading...</div>;
-  }
+  if (loading) return <div className="p-10 text-center text-gray-500">Loading verification…</div>;
+  if (!merchant) return <div className="p-10 text-center font-bold text-gray-700">No store found.</div>;
 
   return (
-    <div className="p-6 max-w-2xl mx-auto space-y-6">
-      <div>
-        <Link href="/dashboard/settings" className="text-purple-600 text-sm hover:underline">
-          ← Back to Settings
-        </Link>
-        <h1 className="text-2xl font-bold mt-2">📍 Business Locations</h1>
-        <p className="text-gray-500 text-sm mt-1">
-          Add your business location(s). Verified locations appear on the Marketplace and your storefront.
-        </p>
+    <div className="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-gray-900">Business Verification</h1>
+          <p className="mt-1 text-sm text-gray-500">Confirm where your business operates so customers and suppliers can trust you.</p>
+        </div>
+        <CountryCurrencyBadge country={country} currency={currency} />
       </div>
 
-      {/* Existing locations */}
-      {hasAnyLocation && (
-        <div className="space-y-3">
-          <h2 className="font-bold text-gray-800">Your Locations</h2>
+      <div className={`rounded-2xl border p-4 text-sm font-bold ${merchant.is_verified ? 'border-green-200 bg-green-50 text-green-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+        {merchant.is_verified ? '✅ Verified business' : '⏳ Not verified yet — complete your location details.'}
+      </div>
 
-          {locations.map((loc, index) => (
-            <div
-              key={index}
-              className={`rounded-xl border p-4 ${
-                loc.verified ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="font-bold text-gray-900">{loc.address}</p>
-                  <p className="text-sm text-gray-600 mt-0.5">
-                    {loc.city}, {loc.state}
-                  </p>
-                </div>
-                <span
-                  className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
-                    loc.verified ? 'bg-green-600 text-white' : 'bg-yellow-500 text-white'
-                  }`}
-                >
-                  {loc.verified ? 'Verified' : 'Pending'}
-                </span>
-              </div>
-              {loc.verified && (
-                <p className="text-xs text-green-700 mt-2">
-                  This location is locked and visible to customers.
-                </p>
-              )}
+      <section className="space-y-4 rounded-2xl border bg-white p-5">
+        <h2 className="font-bold text-gray-900">Primary business location</h2>
+        <StateSelect country={country} value={state} onChange={setState} />
+        <label className="block">
+          <span className="mb-1 block text-xs font-bold text-gray-600">LGA / area</span>
+          <input value={lga} onChange={(e) => setLga(e.target.value)} placeholder="e.g. Ikeja"
+            className="w-full rounded-xl bg-gray-100 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-bold text-gray-600">Street address</span>
+          <textarea value={address} onChange={(e) => setAddress(e.target.value)} rows={2} placeholder="Street, number, landmark"
+            className="w-full rounded-xl bg-gray-100 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
+        </label>
+        <PostalCodeInput country={country} value={postal} onChange={setPostal} />
+      </section>
+
+      <section className="space-y-4 rounded-2xl border bg-white p-5">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold text-gray-900">Additional locations</h2>
+          <button onClick={addLocation} className="rounded-xl bg-purple-600 px-4 py-2 text-xs font-bold text-white hover:bg-purple-700">+ Add location</button>
+        </div>
+        {locations.length === 0 && <p className="text-sm text-gray-400">No additional locations. Add branches or pickup points.</p>}
+        {locations.map((loc, i) => (
+          <div key={i} className="space-y-3 rounded-xl border border-gray-200 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-gray-500">Location {i + 1}</span>
+              <button onClick={() => removeLocation(i)} className="text-xs font-bold text-red-600 hover:underline">Remove</button>
             </div>
-          ))}
-        </div>
-      )}
-
-      {/* Add new location form */}
-      {!showAddForm ? (
-        <button
-          onClick={() => setShowAddForm(true)}
-          className="w-full py-3 bg-purple-600 text-white font-bold rounded-xl hover:bg-purple-700"
-        >
-          + Add {hasAnyLocation ? 'Another' : 'Business'} Location
-        </button>
-      ) : (
-        <div className="bg-white border rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold">New Location</h3>
-            <button onClick={() => setShowAddForm(false)} className="text-sm text-gray-500">
-              Cancel
-            </button>
+            <StateSelect country={country} value={loc.state} onChange={(v) => updateLocation(i, { state: v })} required={false} />
+            <input value={loc.city} onChange={(e) => updateLocation(i, { city: e.target.value })} placeholder="City"
+              className="w-full rounded-xl bg-gray-100 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
+            <input value={loc.address} onChange={(e) => updateLocation(i, { address: e.target.value })} placeholder="Street address"
+              className="w-full rounded-xl bg-gray-100 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-purple-500" />
+            <PostalCodeInput country={country} value={loc.postal_code || ''} onChange={(v) => updateLocation(i, { postal_code: v })} />
           </div>
+        ))}
+      </section>
 
-          <div>
-            <label className="text-sm font-bold text-gray-700 block mb-1">State *</label>
-            <input
-              value={form.state}
-              onChange={(e) => setForm({ ...form, state: e.target.value })}
-              placeholder="e.g., Lagos"
-              className="w-full px-3 py-3 border rounded-lg outline-none focus:ring-2 focus:ring-purple-500"
-            />
-          </div>
-
-          <div>
-            <label className="text-sm font-bold text-gray-700 block mb-1">LGA *</label>
-            <input
-              value={form.city}
-              onChange={(e) => setForm({ ...form, city: e.target.value })}
-              placeholder="e.g., Ikeja"
-              className="w-full px-3 py-3 border rounded-lg outline-none focus:ring-2 focus:ring-purple-500"
-            />
-          </div>
-
-          <div>
-            <label className="text-sm font-bold text-gray-700 block mb-1">Town / Address *</label>
-            <textarea
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-              rows={2}
-              placeholder="e.g., 12 Allen Avenue, Ikeja"
-              className="w-full px-3 py-3 border rounded-lg outline-none focus:ring-2 focus:ring-purple-500"
-            />
-          </div>
-
-          <div>
-            <label className="text-sm font-bold text-gray-700 block mb-1">
-              CAC Number <span className="text-gray-400 font-normal">(Optional)</span>
-            </label>
-            <input
-              value={form.cac_number}
-              onChange={(e) => setForm({ ...form, cac_number: e.target.value })}
-              placeholder="e.g., RC1234567"
-              className="w-full px-3 py-3 border rounded-lg outline-none focus:ring-2 focus:ring-purple-500"
-            />
-          </div>
-
-          <button
-            onClick={addLocation}
-            disabled={saving}
-            className="w-full py-3 bg-purple-600 text-white font-bold rounded-lg hover:bg-purple-700 disabled:opacity-50"
-          >
-            {saving ? 'Saving...' : 'Submit Location for Approval'}
-          </button>
-        </div>
-      )}
-
-      <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 text-sm text-blue-800">
-        <p className="font-bold mb-1">How it works</p>
-        <ul className="list-disc pl-4 space-y-1">
-          <li>New locations stay <strong>Pending</strong> until an admin approves them.</li>
-          <li>Once approved, a location becomes <strong>Verified</strong> and is locked.</li>
-          <li>You can always add more locations later.</li>
-          <li>Verified locations appear on your Marketplace profile and storefront.</li>
-        </ul>
-      </div>
+      <button onClick={save} disabled={saving || !primaryValid}
+        className="w-full rounded-xl bg-gray-900 py-4 font-extrabold text-white hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50">
+        {saving ? 'Saving…' : 'Save business location'}
+      </button>
     </div>
   );
 }
