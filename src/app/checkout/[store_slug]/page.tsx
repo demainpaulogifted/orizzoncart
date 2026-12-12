@@ -16,6 +16,7 @@ import {
   getShippingZoneFee,
   type ShippingZone,
 } from "@/lib/shipping-utils";
+import { getSubdivisions, getPostalInfo, isPostalValid } from "@/lib/geo/subdivisions";
 
 type ShippingMethod = "DELIVERY" | "PICKUP" | "LOCAL";
 
@@ -207,7 +208,6 @@ export default function CheckoutPage() {
   }, [slug]);
 
   // Customer CJ quotation: country comes from the existing marketplace/store rules.
-  // No country selector. State/province + postal code improve quote accuracy.
   useEffect(() => {
     if (!slug || method !== "DELIVERY" || cart.length === 0) {
       setCjQuote(null);
@@ -232,14 +232,13 @@ export default function CheckoutPage() {
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok) {
-          // Keep the cart identified as CJ (from the cart itself and/or the server flag).
           setCjQuote(data?.has_cj_items === true ? { has_cj_items: true } : null);
           setSelectedShipping(null);
           setCjError(data.error || "Delivery is unavailable for this destination.");
           return;
         }
         setCjQuote(data);
-        setSelectedShipping(null); // customer must actively choose; never auto-select
+        setSelectedShipping(null);
       } catch {
         if (!cancelled) setCjError("Could not load shipping options. Please try again.");
       } finally {
@@ -283,8 +282,16 @@ export default function CheckoutPage() {
   const hasZones = zones.length > 0;
   const zoneFee = matchedZone ? getShippingZoneFee(matchedZone, subtotal) : 0;
 
-  // Identify CJ products from the ACTUAL CART, not only from a successful quote.
-  // A failed CJ quote must never fall back to the merchant's ordinary delivery fee.
+  // Selectable state list + postal rules for the store's country.
+  const stateOptions = useMemo(() => getSubdivisions(store.country_code), [store.country_code]);
+  const hasStateList = stateOptions.length > 0;
+  const postalInfo = useMemo(() => getPostalInfo(store.country_code), [store.country_code]);
+  const postalValid = isPostalValid(store.country_code, form.postal_code);
+  const stateValid = !hasStateList || form.state.trim() !== "";
+  const addressComplete =
+    method === "PICKUP" ||
+    (form.address_line1.trim() !== "" && stateValid && postalValid);
+
   const hasCjItems =
     cart.some((item) => String(item.supplier || "").toLowerCase() === "cj") ||
     cjQuote?.has_cj_items === true;
@@ -294,8 +301,6 @@ export default function CheckoutPage() {
   );
 
   const cjFreight = hasCjItems ? Number(selectedShipping?.total_store || 0) : 0;
-  // For CJ carts, only use the server-computed merchant fee (non-CJ physical part)
-  // once a quotation succeeds. Otherwise 0 — never the ordinary zone/flat fee.
   const merchantFee = hasCjItems
     ? Number(cjQuote?.merchant_delivery_fee || 0)
     : method === "DELIVERY"
@@ -304,7 +309,6 @@ export default function CheckoutPage() {
   const shippingCost = method === "DELIVERY" ? merchantFee + cjFreight : 0;
   const total = subtotal + shippingCost;
 
-  // Merchant zone is required for ordinary carts, and for the non-CJ part of mixed carts.
   const needsMerchantZone =
     method === "DELIVERY" &&
     hasZones &&
@@ -366,6 +370,20 @@ export default function CheckoutPage() {
       return;
     }
 
+    if (method !== "PICKUP" && hasStateList && !form.state.trim()) {
+      setError(`Please select your ${store.country_code === "US" ? "state" : "state / province"}.`);
+      return;
+    }
+
+    if (method !== "PICKUP" && !postalValid) {
+      setError(
+        postalInfo.required
+          ? `Enter a valid postal code for ${store.country_code} (e.g. ${postalInfo.example}).`
+          : "Enter your postal code."
+      );
+      return;
+    }
+
     if (needsMerchantZone && !matchedZone) {
       setError("Please enter a valid state so we can determine your delivery zone.");
       return;
@@ -423,7 +441,6 @@ export default function CheckoutPage() {
       const data = await response.json();
       if (!response.ok) {
         if (response.status === 409 && Array.isArray(data.shipping_options)) {
-          // Quote expired/changed: show updated choices, require explicit reconfirmation.
           setCjQuote({
             has_cj_items: true,
             options: data.shipping_options,
@@ -443,7 +460,6 @@ export default function CheckoutPage() {
         throw new Error("The payment provider did not return a payment link.");
       }
 
-      // Keep cart until payment is verified successful.
       window.location.assign(data.authorization_url);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Checkout failed.";
@@ -514,20 +530,46 @@ export default function CheckoutPage() {
                       placeholder="City"
                       className="w-full rounded-xl bg-gray-100 px-4 py-3 outline-none focus:ring-2 focus:ring-purple-500"
                     />
-                    <input
-                      value={form.state}
-                      onChange={(e) => setForm({ ...form, state: e.target.value })}
-                      placeholder="State / Province"
-                      className="w-full rounded-xl bg-gray-100 px-4 py-3 outline-none focus:ring-2 focus:ring-purple-500"
-                    />
+                    {hasStateList ? (
+                      <select
+                        value={form.state}
+                        onChange={(e) => setForm({ ...form, state: e.target.value })}
+                        className="w-full rounded-xl bg-gray-100 px-4 py-3 outline-none focus:ring-2 focus:ring-purple-500"
+                      >
+                        <option value="">Select state / province</option>
+                        {stateOptions.map((name) => (
+                          <option key={name} value={name}>{name}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={form.state}
+                        onChange={(e) => setForm({ ...form, state: e.target.value })}
+                        placeholder="State / Province"
+                        className="w-full rounded-xl bg-gray-100 px-4 py-3 outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                    )}
                   </div>
-                  <input
-                    value={form.postal_code}
-                    onChange={(e) => setForm({ ...form, postal_code: e.target.value })}
-                    placeholder="Postal / ZIP code (if applicable)"
-                    autoComplete="postal-code"
-                    className="w-full rounded-xl bg-gray-100 px-4 py-3 outline-none focus:ring-2 focus:ring-purple-500"
-                  />
+                  <div>
+                    <input
+                      value={form.postal_code}
+                      onChange={(e) => setForm({ ...form, postal_code: e.target.value })}
+                      placeholder={postalInfo.placeholder}
+                      autoComplete="postal-code"
+                      className={`w-full rounded-xl bg-gray-100 px-4 py-3 outline-none focus:ring-2 ${
+                        form.postal_code.trim() && !postalValid
+                          ? "ring-2 ring-red-300 focus:ring-red-400"
+                          : "focus:ring-purple-500"
+                      }`}
+                    />
+                    {postalInfo.required && (
+                      <p className={`mt-1 text-xs ${form.postal_code.trim() && !postalValid ? "text-red-600 font-bold" : "text-gray-400"}`}>
+                        {form.postal_code.trim() && !postalValid
+                          ? `Invalid postal code for ${store.country_code}. Example: ${postalInfo.example}`
+                          : `Required for ${store.country_code}. Example: ${postalInfo.example}`}
+                      </p>
+                    )}
+                  </div>
                   {method === "DELIVERY" && hasZones && form.state.trim() && (!hasCjItems || hasNonCjPhysicalItems) && (
                     <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 text-sm">
                       {matchedZone ? (
@@ -617,7 +659,12 @@ export default function CheckoutPage() {
             )}
 
             <section className="space-y-4 rounded-2xl border bg-white p-5">
-              <h2 className="font-bold text-gray-900">Order Summary</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-gray-900">Order Summary</h2>
+                <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-bold text-gray-700">
+                  {store.currency_code}
+                </span>
+              </div>
               {cart.length === 0 ? (
                 <div className="py-6 text-center">
                   <p className="text-sm text-gray-500">No products from this store are in your cart.</p>
@@ -699,7 +746,12 @@ export default function CheckoutPage() {
 
               <button
                 type="button" onClick={() => void pay()}
-                disabled={paying || loading || cart.length === 0 || (hasCjItems && method !== "DELIVERY") || (method === "DELIVERY" && (cjLoading || !!cjError || (hasCjItems && !selectedShipping)))}
+                disabled={
+                  paying || loading || cart.length === 0 ||
+                  (method !== "PICKUP" && !addressComplete) ||
+                  (hasCjItems && method !== "DELIVERY") ||
+                  (method === "DELIVERY" && (cjLoading || !!cjError || (hasCjItems && !selectedShipping)))
+                }
                 className="w-full rounded-xl bg-green-600 py-4 font-extrabold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {paying ? "Redirecting to payment…" : `Pay ${money(total, store.currency_code)} securely`}
