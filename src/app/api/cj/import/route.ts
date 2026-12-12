@@ -3,14 +3,14 @@ import { createClient } from '@/lib/supabase/server';
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient();
+    const supabase = await createClient(); // FIXED: Added await
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const body = await req.json();
     const { merchantId, product, variants, research, config } = body;
 
-    // 1. Strict Validation
+    // 1. Strict Validation (FIXED: Explicitly typed 'v')
     if (!product?.id) return NextResponse.json({ error: 'Missing CJ product ID' }, { status: 400 });
     for (const v of variants) {
       if (!v.variantId) return NextResponse.json({ error: `Missing variant ID for ${v.variantName}` }, { status: 400 });
@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. Insert Product (Preserves existing CJ fulfillment mapping via supplier_product_id)
+    // 2. Insert Product
     const { data: newProduct, error: productError } = await supabase.from('products').insert({
       merchant_id: merchantId,
       title: product.title,
@@ -30,25 +30,35 @@ export async function POST(req: NextRequest) {
       supplier: 'cj',
       supplier_product_id: product.id,
       currency_code: research.currency,
-      variants: variants.map(v => ({
-        id: v.variantId, sku: v.variantSku, name: v.variantName,
-        price: v.recommendedSellingPrice, cost_usd: v.cjCostUsd, inventory: v.stock,
+      variants: variants.map((v: any) => ({
+        id: v.variantId, 
+        sku: v.variantSku, 
+        name: v.variantName,
+        price: v.recommendedSellingPrice, 
+        cost_usd: v.cjCostUsd, 
+        inventory: v.stock,
       })),
       status: 'active',
     }).select().single();
 
     if (productError) throw productError;
 
-    // 3. Insert Auditable Pricing Trail
-    const auditRecords = variants.map(v => ({
-      product_id: newProduct.id, cj_product_id: product.id, cj_variant_id: v.variantId,
-      cj_cost_usd: v.cjCostUsd, landed_cost: v.landedCost,
-      destination_country: research.market, currency_code: research.currency,
+    // 3. Insert Auditable Pricing Trail (FIXED: Explicitly typed 'v')
+    const auditRecords = variants.map((v: any) => ({
+      product_id: newProduct.id, 
+      cj_product_id: product.id, 
+      cj_variant_id: v.variantId,
+      cj_cost_usd: v.cjCostUsd, 
+      landed_cost: v.landedCost,
+      destination_country: research.market, 
+      currency_code: research.currency,
       research_price_range: { min: research.minPrice, max: research.maxPrice, avg: research.avgPrice },
-      research_sources: research.sources, research_timestamp: research.timestamp,
-      target_margin: config.targetGrossMargin, min_profitable_price: v.minProfitablePrice,
+      research_sources: research.sources, 
+      research_timestamp: research.timestamp,
+      target_margin: config.targetGrossMargin, 
+      min_profitable_price: v.minProfitablePrice,
       recommended_selling_price: v.recommendedSellingPrice,
-      merchant_approved_selling_price: v.recommendedSellingPrice, // Future syncs must respect this
+      merchant_approved_selling_price: v.recommendedSellingPrice,
       pricing_calculation_version: 'v1',
     }));
 
