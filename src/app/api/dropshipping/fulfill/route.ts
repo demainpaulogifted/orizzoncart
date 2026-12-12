@@ -26,7 +26,6 @@ export async function POST(request: Request) {
     if (!orderRow) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     const { data: merchant } = await admin.from('merchants').select('id').eq('id', orderRow.merchant_id).eq('user_id', user.id).maybeSingle();
     if (!merchant) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
-    // Only a logged-in merchant can grant one-time payment approval. Never the cron path.
     approveSupplierPayment = body?.approveSupplierPayment === true;
   }
 
@@ -34,12 +33,14 @@ export async function POST(request: Request) {
   if (error) return NextResponse.json({ error: 'Could not load order' }, { status: 500 });
   if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
 
+  // Clear any stale fulfilment error (e.g. an old NO_CJ_ITEMS) before a fresh attempt.
+  await admin.from('orders').update({ supplier_fulfillment_error: null }).eq('id', order.id);
+
   const { data: items } = await admin.from('order_items').select('*').eq('order_id', order.id);
   const { data: merchant } = await admin.from('merchants')
     .select('id, user_id, country_code, currency_code').eq('id', order.merchant_id).maybeSingle();
   if (!merchant) return NextResponse.json({ error: 'Merchant not found' }, { status: 404 });
 
-  // The merchant's OWN CJ connection — never another merchant's credentials.
   const { data: connection } = await admin.from('dropshipping_connections')
     .select('id, merchant_id, api_key, access_token, refresh_token, token_expires_at, status, meta')
     .eq('merchant_id', order.merchant_id).eq('supplier', 'cj').eq('status', 'connected').maybeSingle();
