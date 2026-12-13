@@ -152,3 +152,84 @@ export async function quoteCjShipping(admin: any, input: {
 export function convertedFreight(option: FreightOption, fx: FxSnapshot | null): number | null {
   return convertUsd(option.totalUSD, fx);
 }
+
+/**
+ * Per-variant freight for PRICING (real CJ quotes, quantity 1, store destination).
+ * Reuses the same CJ freightCalculate / Tip endpoints as checkout quotes.
+ * <=10 variants: individual quotes. >10 variants: one combined quote allocated
+ * by weight (or equally when weights are unknown). Never invents a price:
+ * variants without a quote are reported in `unavailable`.
+ * These are pricing estimates; checkout/fulfilment quotes are unchanged.
+ */
+export interface PricingFreightQuote {
+  byVid: Record<string, FreightOption>;
+  unavailable: Record<string, string>;
+  method: 'per_variant' | 'allocated_by_weight' | 'allocated_equal' | 'unavailable';
+  origins: string[];
+}
+
+export async function quotePricingFreightUSD(token: string, input: {
+  variants: Array<{ vid: string; sku: string; weight: number }>;
+  destinationCountry: string; origins: string[]; productProps?: string[];
+}): Promise<PricingFreightQuote> {
+  const dest = String(input.destinationCountry || '').toUpperCase();
+  const origins = [...new Set((input.origins || []).filter((o) => /^[A-Z]{2}$/.test(o)))];
+  const variants = (input.variants || []).filter((v) => v.vid);
+  const byVid: Record<string, FreightOption> = {};
+  const unavailable: Record<string, string> = {};
+
+  if (!/^[A-Z]{2}$/.test(dest) || !variants.length || !origins.length) {
+    for (const v of variants) unavailable[v.vid] = !origins.length ? 'WAREHOUSE_ORIGIN_UNKNOWN' : 'INVALID_DESTINATION';
+    return { byVid, unavailable, method: 'unavailable', origins };
+  }
+
+  async function tryOrigins(items: Array<{ vid: string; quantity: number }>): Promise<FreightOption[]> {
+    for (const origin of origins.slice(0, 2)) {
+      try {
+        const data = await cjRequest('/logistic/freightCalculate', { token, body: buildFreightCalculateBody({ origin, destination: { countryCode: dest }, items }) });
+        const opts = normalizeFreightOptions(data, origin);
+        if (opts.length) return opts;
+      } catch { /* try next origin */ }
+    }
+    return [];
+  }
+
+  if (variants.length <= 10) {
+    for (const v of variants) {
+      const opts = await tryOrigins([{ vid: v.vid, quantity: 1 }]);
+      if (opts.length) { byVid[v.vid] = opts[0]; continue; }
+      if (v.weight > 0 && v.sku) {
+        try {
+          const data = await cjRequest('/logistic/freightCalculateTip', { token, body: { reqDTOS: [{
+            srcAreaCode: origins[0], destAreaCode: dest,
+            weight: Math.ceil(v.weight), wrapWeight: Math.ceil(v.weight), volume: 1,
+            productProp: input.productProps?.length ? input.productProps : ['COMMON'],
+            skuList: [v.sku], freightTrialSkuList: [{ sku: v.sku, vid: v.vid, skuQuantity: 1 }],
+          }] } });
+          const tip = normalizeTipOptions(data, origins[0]);
+          if (tip.length) { byVid[v.vid] = tip[0]; continue; }
+        } catch { /* unavailable */ }
+      }
+      unavailable[v.vid] = 'NO_SHIPPING_OPTIONS';
+    }
+    return { byVid, unavailable, method: 'per_variant', origins };
+  }
+
+  const quotable = variants.slice(0, 50);
+  for (const v of variants.slice(50)) unavailable[v.vid] = 'QUOTE_LIMIT';
+  const opts = await tryOrigins(quotable.map((v) => ({ vid: v.vid, quantity: 1 })));
+  if (!opts.length) {
+    for (const v of quotable) unavailable[v.vid] = 'NO_SHIPPING_OPTIONS';
+    return { byVid, unavailable, method: 'unavailable', origins };
+  }
+  const chosen = opts[0];
+  const totalWeight = quotable.reduce((s, v) => s + (v.weight > 0 ? v.weight : 0), 0);
+  const byWeight = totalWeight > 0 && quotable.every((v) => v.weight > 0);
+  for (const v of quotable) {
+    const share = byWeight ? v.weight / totalWeight : 1 / quotable.length;
+    const amount = round2(chosen.totalUSD * share);
+    if (amount <= 0) { unavailable[v.vid] = 'ALLOCATION_TOO_SMALL'; continue; }
+    byVid[v.vid] = { ...chosen, priceUSD: amount, taxesFeeUSD: 0, clearanceFeeUSD: 0, totalUSD: amount, logisticName: `${chosen.logisticName} (allocated)` };
+  }
+  return { byVid, unavailable, method: byWeight ? 'allocated_by_weight' : 'allocated_equal', origins };
+}

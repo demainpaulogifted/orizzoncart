@@ -21,15 +21,31 @@ describe('supplier payment authorization', () => {
   it('no approval -> manual path', () => { expect(decidePaymentAuthorization({ sandbox: false, livePaymentsEnv: true }).authorized).toBe(false); });
 });
 
-function makeAdmin(products: any[]) {
+/**
+ * Fake admin matching the CURRENT fulfillment contract:
+ * - orders.update().eq().eq() is awaitable (save)
+ * - claimSubmission: update().eq().eq().is().or().select().maybeSingle()
+ * - products.select().in()
+ */
+function makeAdmin(products: any[], opts: { claim?: any } = {}) {
   const updates: any[] = [];
+  const claim = opts.claim === undefined ? { id: 'O1' } : opts.claim;
+  const chain = (result: any): any => {
+    const c: any = {};
+    for (const m of ['select', 'eq', 'is', 'or', 'in', 'not', 'order', 'limit', 'gte', 'lt']) c[m] = () => c;
+    c.maybeSingle = async () => ({ data: result, error: null });
+    c.single = async () => ({ data: result, error: null });
+    c.then = (resolve: any) => resolve({ data: result, error: null });
+    return c;
+  };
   const admin: any = {
     updates,
     from(table: string) {
-      return {
-        select: () => ({ in: async () => ({ data: products }), eq: () => ({ maybeSingle: async () => ({ data: null }) }) }),
-        update: (fields: any) => { updates.push({ table, fields }); return { eq: () => ({ eq: async () => ({ error: null }) }) }; },
-      };
+      if (table === 'products') return { select: () => ({ in: async () => ({ data: products }) }) };
+      const result = table === 'orders' ? claim : null;
+      const c = chain(result);
+      c.update = (fields: any) => { updates.push({ table, fields }); return chain(result); };
+      return c;
     },
   };
   return admin;
@@ -52,6 +68,8 @@ function deps(overrides: any = {}) {
     createOrder: vi.fn(async () => ({ orderId: 'SD123', orderStatus: 'CREATED', interceptOrderReasons: [] })),
     addCart: vi.fn(async () => ({ successCount: 1 })),
     listOrders: vi.fn(async () => ({ orderId: 'SD123', orderStatus: 'UNPAID', trackNumber: null })),
+    findByNumber: vi.fn(async () => null),
+    payBalance: vi.fn(async () => ({ success: true })),
     quote: vi.fn(async () => quote),
     fx: vi.fn(async () => ({ rate: 1, provider: 'identity', fetched_at: new Date().toISOString() })),
     ...overrides,
@@ -95,12 +113,28 @@ describe('fulfilment workflow', () => {
   });
   it('CJ rejection surfaces reasons and marks failed', async () => {
     const d = deps({ createOrder: vi.fn(async () => ({ orderId: null, interceptOrderReasons: [{ code: 1001, message: 'address intercepted' }] })) });
-    const r = await runFulfillment(makeAdmin(products), { order: { ...baseOrder }, items: [...baseItems], merchant, connection, token: 't' }, d);
+    const admin = makeAdmin(products);
+    const r = await runFulfillment(admin, { order: { ...baseOrder }, items: [...baseItems], merchant, connection, token: 't' }, d);
     expect(r.status).toBe(422); expect(r.body.code).toBe('CJ_ORDER_REJECTED');
+    expect(admin.updates.some((u: any) => u.fields.supplier_submission_claimed_at === null)).toBe(true);
   });
   it('pickup orders are not dropshippable', async () => {
     const order = { ...baseOrder, shipping_address: { ...baseOrder.shipping_address, shipping_method: 'PICKUP' } };
     const r = await runFulfillment(makeAdmin(products), { order, items: baseItems, merchant, connection, token: 't' }, deps());
     expect(r.status).toBe(409);
+  });
+  it('reconciles by store orderNumber before creating (never duplicates a CJ order)', async () => {
+    const d = deps({ findByNumber: vi.fn(async () => ({ orderId: 'SD-EXISTING', shipmentOrderId: null })) });
+    const r = await runFulfillment(makeAdmin(products), { order: { ...baseOrder }, items: [...baseItems], merchant, connection, token: 't' }, d);
+    expect(r.status).toBe(200);
+    expect(d.createOrder).not.toHaveBeenCalled();
+    expect(r.body.supplierOrderId).toBe('SD-EXISTING');
+  });
+  it('concurrent submission claim returns 409 instead of double-creating', async () => {
+    const d = deps();
+    const r = await runFulfillment(makeAdmin(products, { claim: null }), { order: { ...baseOrder }, items: [...baseItems], merchant, connection, token: 't' }, d);
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('SUPPLIER_SUBMISSION_IN_PROGRESS');
+    expect(d.createOrder).not.toHaveBeenCalled();
   });
 });

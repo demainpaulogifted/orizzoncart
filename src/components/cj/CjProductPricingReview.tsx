@@ -1,193 +1,151 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2, RefreshCw, CheckCircle, AlertTriangle } from 'lucide-react';
+import { formatCurrency } from '@/lib/format-currency';
+import type { PricingConfig, ResearchData, VariantPricingResult } from '@/lib/dropshipping/advanced-pricing';
 
-interface VariantPricing {
-  variantId: string; variantSku: string; variantName: string;
-  cjCostUsd: number; shippingAllocation: number; landedCost: number;
-  minProfitablePrice: number; recommendedSellingPrice: number;
-  expectedProfit: number; expectedMarginPct: number; stock: number;
-  warning?: string; overrideMargin?: boolean;
+export interface ApprovedVariantPrice { variantId: string; variantSku: string; price: number; }
+
+interface Props {
+  product: { id: string; title: string; image?: string | null; category?: string; sku?: string };
+  store: { name?: string; country: string; currency: string };
+  fx: { rate: number; provider: string; fetched_at: string } | null;
+  research: ResearchData;
+  config: PricingConfig;
+  variants: VariantPricingResult[];
+  shipping: { method: string; origins: string[]; unavailable: Record<string, string> };
+  alreadyImported: boolean;
+  publish: boolean;
+  onPublishChange: (v: boolean) => void;
+  importing: boolean;
+  recalculating: boolean;
+  onApprove: (approved: ApprovedVariantPrice[]) => void;
+  onRecalculate: () => void;
+  onCancel: () => void;
 }
 
-interface CjProductPricingReviewProps {
-  product: any;
-  research: any;
-  config: any;
-  variants: VariantPricing[];
-  onImport: (variants: VariantPricing[]) => Promise<void>;
-  onRecalculate: () => Promise<void>;
-}
+export function CjProductPricingReview(props: Props) {
+  const { product, store, fx, research, config, variants, shipping, alreadyImported } = props;
+  const cur = store.currency;
+  const [prices, setPrices] = useState<Record<string, string>>({});
 
-export function CjProductPricingReview({ product, research, config, variants: initialVariants, onImport, onRecalculate }: CjProductPricingReviewProps) {
-  const [variants, setVariants] = useState<VariantPricing[]>(initialVariants);
-  const [isImporting, setIsImporting] = useState(false);
-  const [isRecalculating, setIsRecalculating] = useState(false);
+  useEffect(() => {
+    setPrices(Object.fromEntries(variants.map((v) => [v.variantId, v.recommendedSellingPrice != null ? String(v.recommendedSellingPrice) : ''])));
+  }, [variants]);
 
-  const handlePriceChange = (variantId: string, newPrice: string) => {
-    const price = parseFloat(newPrice);
-    if (isNaN(price) || price <= 0) return;
-    setVariants(prev => prev.map(v => {
-      if (v.variantId !== variantId) return v;
-      const expectedProfit = Math.round((price - v.landedCost + Number.EPSILON) * 100) / 100;
-      const expectedMarginPct = price > 0 ? Math.round((expectedProfit / price) * 10000) / 100 : 0;
-      return { ...v, recommendedSellingPrice: price, expectedProfit, expectedMarginPct, overrideMargin: expectedMarginPct < (config.minGrossMargin * 100) };
-    }));
-  };
+  const rows = variants.map((v) => {
+    const p = Number(prices[v.variantId]);
+    const valid = Number.isFinite(p) && p > 0;
+    const profit = valid && v.landedCost != null ? Math.round((p - v.landedCost) * 100) / 100 : null;
+    const marginPct = valid && profit != null ? Math.round((profit / p) * 10000) / 100 : null;
+    const belowMin = valid && v.minProfitablePrice != null && p < v.minProfitablePrice - 1e-9;
+    return { v, p, valid, profit, marginPct, belowMin };
+  });
 
-  const formatCurrency = (amount: number, currency = 'USD') => new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount);
+  const blocked = alreadyImported || props.importing
+    || rows.some((r) => !r.valid || r.belowMin || r.v.status !== 'ok');
+
+  function approve() {
+    props.onApprove(rows.map((r) => ({ variantId: r.v.variantId, variantSku: r.v.variantSku, price: Math.round(r.p * 100) / 100 })));
+  }
 
   return (
-    <div className="space-y-6 p-6 bg-white rounded-xl shadow-sm border border-gray-100 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Product Information */}
-      <div className="flex flex-col md:flex-row gap-6">
-        <img src={product.image} alt={product.title} className="w-full md:w-48 h-48 object-cover rounded-lg border border-gray-200" />
-        <div className="flex-1 space-y-3">
-          <h2 className="text-2xl font-bold text-gray-900">{product.title}</h2>
-          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
-            CJ ID: {product.id}
-          </span>
-          <p className="text-sm text-gray-500">Category: {product.category}</p>
-          <div className="flex flex-wrap gap-4 text-sm font-medium text-gray-700">
-            <span>Variants: {variants.length}</span>
-            <span>•</span>
-            <span>Market: {research.market} ({research.currency})</span>
-          </div>
+    <div className="space-y-4">
+      <div className="flex gap-3">
+        {product.image && <img src={product.image} alt="" className="w-16 h-16 rounded-xl object-cover border" />}
+        <div className="min-w-0">
+          <p className="font-bold text-sm line-clamp-2">{product.title}</p>
+          <p className="text-xs text-gray-500">CJ ID: {product.id}{product.sku ? ` · SKU ${product.sku}` : ''} · {product.category}</p>
+          <p className="text-xs text-gray-500">{variants.length} variants · Market: {store.country} ({cur})</p>
         </div>
       </div>
 
-      {/* Market Research & Config Summary */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="border border-gray-100 rounded-lg p-4">
-          <h3 className="text-base font-semibold flex items-center gap-2 mb-3">
-            <RefreshCw className="w-4 h-4 text-blue-600" /> Market Research
-          </h3>
-          <div className="space-y-3 text-sm">
-            {research.confidence === 'none' ? (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-md text-red-800 flex gap-2">
-                <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                <span>Reliable retail data not found. Using margin-based pricing only.</span>
-              </div>
-            ) : (
-              <>
-                <div className="flex justify-between"><span className="text-gray-600">Comparable Range:</span><span className="font-semibold">{formatCurrency(research.minPrice, research.currency)} – {formatCurrency(research.maxPrice, research.currency)}</span></div>
-                <div className="flex justify-between"><span className="text-gray-600">Market Average:</span><span className="font-semibold text-blue-700">{formatCurrency(research.avgPrice, research.currency)}</span></div>
-                <div className="flex justify-between">
-                  <span className="text-gray-600">Confidence:</span>
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${research.confidence === 'high' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-800'} capitalize`}>
-                    {research.confidence}
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
+      <div className={`rounded-lg border p-3 text-xs ${research.status === 'ok' ? 'bg-blue-50 border-blue-200 text-blue-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+        {research.status === 'ok' ? (
+          <>
+            <p className="font-bold">Retail research ({research.confidence} confidence{research.cacheHit ? ', cached' : ''}) · {research.comparableCount ?? research.sources.length} comparable listings</p>
+            <p>Range {formatCurrency(research.minPrice, cur)} – {formatCurrency(research.maxPrice, cur)} · avg {formatCurrency(research.avgPrice, cur)}</p>
+            <p className="text-[11px] opacity-80">{new Date(research.timestamp).toLocaleString()} · {research.sources.slice(0, 3).join(' · ')}</p>
+          </>
+        ) : (
+          <p className="flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0" /><span>{research.explanation || 'Retail research unavailable — margin-based pricing is used. You can still import.'}</span></p>
+        )}
+      </div>
 
-        <div className="border border-gray-100 rounded-lg p-4">
-          <h3 className="text-base font-semibold mb-3">Pricing Configuration</h3>
-          <div className="space-y-3 text-sm">
-            <div className="flex justify-between"><span className="text-gray-600">Target Gross Margin:</span><span className="font-semibold">{(config.targetGrossMargin * 100).toFixed(0)}%</span></div>
-            <div className="flex justify-between"><span className="text-gray-600">Minimum Gross Margin:</span><span className="font-semibold text-red-600">{(config.minGrossMargin * 100).toFixed(0)}%</span></div>
-            <div className="flex justify-between"><span className="text-gray-600">Price Ending Rule:</span><span className="font-semibold">{config.priceEndingRule}</span></div>
-            <div className="flex justify-between"><span className="text-gray-600">Positioning:</span><span className="font-semibold capitalize">{config.marketPositioning}</span></div>
-          </div>
+      {!fx && <p className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">Exchange rate unavailable — store-currency prices cannot be calculated. Try Recalculate shortly.</p>}
+      {Object.keys(shipping.unavailable || {}).length > 0 && (
+        <p className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">
+          Shipping unavailable for {Object.keys(shipping.unavailable).length} variant(s). Their landed cost excludes freight; real CJ freight is quoted at checkout. Import will be saved as a draft.
+        </p>
+      )}
+
+      <div className="flex items-center justify-between">
+        <p className="text-xs text-gray-600">Target margin {(config.targetGrossMargin * 100).toFixed(0)}% · min {(config.minGrossMargin * 100).toFixed(0)}% · min profit {formatCurrency(config.minProfitAmount, cur)} · ending {config.priceEndingRule}</p>
+        <div className="flex gap-2">
+          <button onClick={() => setPrices(Object.fromEntries(variants.map((v) => [v.variantId, v.recommendedSellingPrice != null ? String(v.recommendedSellingPrice) : ''])))}
+            className="px-2 py-1 text-xs font-bold rounded-lg bg-gray-100">Reset</button>
+          <button onClick={props.onRecalculate} disabled={props.recalculating}
+            className="px-2 py-1 text-xs font-bold rounded-lg bg-gray-100 flex items-center disabled:opacity-50">
+            {props.recalculating ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}Recalculate
+          </button>
         </div>
       </div>
 
-      {/* Variant Pricing Table */}
-      <div className="border border-gray-100 rounded-lg">
-        <div className="p-4 border-b border-gray-100 flex flex-row items-center justify-between">
-          <h3 className="text-base font-semibold">Variant Pricing</h3>
-          <div className="flex gap-2">
-            <button 
-              onClick={() => setVariants(initialVariants)}
-              className="px-3 py-1.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-            >
-              Reset to Recommended
-            </button>
-            <button 
-              onClick={async () => { setIsRecalculating(true); await onRecalculate(); setIsRecalculating(false); }} 
-              disabled={isRecalculating}
-              className="px-3 py-1.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 flex items-center"
-            >
-              {isRecalculating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Recalculate
-            </button>
-          </div>
-        </div>
-        <div className="p-4 overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b">
-              <tr>
-                <th className="px-4 py-3">Variant</th>
-                <th className="px-4 py-3">CJ Cost</th>
-                <th className="px-4 py-3">Landed Cost</th>
-                <th className="px-4 py-3">Min Profitable</th>
-                <th className="px-4 py-3">Selling Price</th>
-                <th className="px-4 py-3">Exp. Profit</th>
-                <th className="px-4 py-3">Margin</th>
-                <th className="px-4 py-3">Stock</th>
-              </tr>
-            </thead>
-            <tbody>
-              {variants.map((v: VariantPricing) => (
-                <tr key={v.variantId} className="border-b hover:bg-gray-50/50 transition-colors">
-                  <td className="px-4 py-3 font-medium text-gray-900">
-                    {v.variantName}
-                    <div className="text-xs text-gray-500">{v.variantSku}</div>
-                  </td>
-                  <td className="px-4 py-3">{formatCurrency(v.cjCostUsd)}</td>
-                  <td className="px-4 py-3">{formatCurrency(v.landedCost)}</td>
-                  <td className="px-4 py-3 text-gray-600">{formatCurrency(v.minProfitablePrice)}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <input 
-                        type="number" 
-                        step="0.01" 
-                        value={v.recommendedSellingPrice} 
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => handlePriceChange(v.variantId, e.target.value)} // FIXED: Explicit type
-                        className={`w-24 h-8 px-2 text-sm border rounded-md focus:outline-none focus:ring-2 ${v.overrideMargin ? 'border-red-300 focus:ring-red-500' : 'border-green-300 focus:ring-green-500'}`} 
-                      />
-                      {v.overrideMargin && <AlertTriangle className="h-4 w-4 text-red-500" />}
-                    </div>
-                  </td>
-                  <td className={`px-4 py-3 font-semibold ${v.expectedProfit > 0 ? 'text-green-600' : 'text-red-600'}`}>{formatCurrency(v.expectedProfit)}</td>
-                  <td className="px-4 py-3">
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${v.expectedMarginPct >= (config.minGrossMargin * 100) ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-                      {v.expectedMarginPct.toFixed(1)}%
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-gray-600">{v.stock}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {variants.some((v: VariantPricing) => v.warning) && (
-            <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded-md text-yellow-800 flex gap-2">
-              <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-              <span>Some variants have pricing warnings. Review the margin and adjust prices or enable override before importing.</span>
+      <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+        {rows.map(({ v, valid, profit, marginPct, belowMin }) => (
+          <div key={v.variantId} className="rounded-xl border p-3 text-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-bold truncate">{v.variantName || v.variantSku}</p>
+              <p className="text-gray-400 shrink-0">Stock: {v.stock}</p>
             </div>
-          )}
-        </div>
+            <p className="text-gray-500">VID {v.variantId} · SKU {v.variantSku || '—'}</p>
+            <p className="text-gray-600">
+              Cost: <strong>{formatCurrency(v.cjCostUsd, 'USD')}</strong>
+              {v.supplierCostStore != null && <> ≈ {formatCurrency(v.supplierCostStore, cur)}</>}
+              {' · '}Shipping: {v.shippingStatus === 'quoted' && v.shippingCostStore != null
+                ? <strong>{formatCurrency(v.shippingCostStore, cur)} ({formatCurrency(v.shippingUsd, 'USD')})</strong>
+                : <span className="text-amber-600 font-bold">Unavailable</span>}
+            </p>
+            <p className="text-gray-600">
+              Landed: <strong>{v.landedCost != null ? formatCurrency(v.landedCost, cur) : '—'}</strong>
+              {!v.landedCostComplete && <span className="text-amber-600"> (product only)</span>}
+              {' · '}Min: {v.minProfitablePrice != null ? formatCurrency(v.minProfitablePrice, cur) : '—'}
+            </p>
+            <div className="flex items-center gap-2">
+              <input type="number" min="0" step="0.01" inputMode="decimal" value={prices[v.variantId] ?? ''}
+                onChange={(e) => setPrices((p) => ({ ...p, [v.variantId]: e.target.value }))}
+                className={`w-32 rounded-lg border-2 px-3 py-2 outline-none ${belowMin || !valid ? 'border-red-300' : 'border-green-300'}`}
+                placeholder={`Price (${cur})`} aria-label={`Selling price for ${v.variantName}`} />
+              {valid && profit != null && marginPct != null && (
+                <span className={`font-bold ${belowMin ? 'text-red-600' : 'text-green-700'}`}>
+                  {formatCurrency(profit, cur)} · {marginPct.toFixed(1)}%
+                </span>
+              )}
+              {belowMin && <AlertTriangle className="h-4 w-4 text-red-500" />}
+            </div>
+            {belowMin && <p className="text-red-600 font-bold">Below minimum required price. Raise it to at least {formatCurrency(v.minProfitablePrice, cur)}.</p>}
+            {v.warning && <p className="text-amber-600">{v.warning}</p>}
+          </div>
+        ))}
       </div>
 
-      {/* Action Bar */}
-      <div className="flex justify-end gap-4 pt-4 border-t border-gray-100">
-        <button 
-          onClick={() => window.history.back()} 
-          className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-        >
-          Cancel
-        </button>
-        <button 
-          onClick={async () => { setIsImporting(true); await onImport(variants); setIsImporting(false); }} 
-          disabled={isImporting || variants.some((v: VariantPricing) => v.recommendedSellingPrice <= 0)} 
-          className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 disabled:opacity-50 flex items-center shadow-sm transition-all"
-        >
-          {isImporting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          <CheckCircle className="mr-2 h-4 w-4" /> Import Product
+      <label className="flex items-start gap-2 text-xs">
+        <input type="checkbox" checked={props.publish} onChange={(e) => props.onPublishChange(e.target.checked)} className="mt-0.5" />
+        <span>Publish immediately. Leave unchecked to import as a <strong>draft</strong> (recommended).</span>
+      </label>
+
+      <div className="flex gap-2">
+        <button onClick={props.onCancel} className="flex-1 py-3 rounded-xl bg-gray-100 font-bold text-sm">Cancel</button>
+        <button onClick={approve} disabled={blocked}
+          className="flex-[2] py-3 bg-green-600 text-white font-bold rounded-xl hover:bg-green-700 disabled:opacity-50 flex items-center justify-center">
+          {props.importing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle className="mr-2 h-4 w-4" />}
+          {props.importing ? 'Importing…' : props.publish ? '⚡ Approve & Import' : '📥 Approve & Import as Draft'}
         </button>
       </div>
+      {alreadyImported && <p className="text-xs font-bold text-amber-700">This product is already imported into this store.</p>}
     </div>
   );
 }
+
+export default CjProductPricingReview;

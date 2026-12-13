@@ -204,7 +204,7 @@ export default async function MarketplaceProductPage({
           <div className="p-4 space-y-3">
             <h1 className="text-xl font-extrabold text-gray-900">{product.name}</h1>
             <p className="text-2xl font-extrabold text-purple-700">
-              {formatCurrency(product.price, (product as any).currency_code)}
+              {Array.isArray((product as any).variants) && (product as any).variants.length > 0 ? 'From ' : ''}{formatCurrency(product.price, (product as any).currency_code)}
               {product.compare_at_price && Number(product.compare_at_price) > Number(product.price) ? (
                 <span className="ml-2 text-sm text-gray-400 line-through font-medium">
                   {formatCurrency(product.compare_at_price, (product as any).currency_code)}
@@ -228,8 +228,6 @@ export default async function MarketplaceProductPage({
                 <ProductDescription html={desc.html} text={desc.text} productName={product.name} />
               </div>
             ) : null}
-
-            
           </div>
         </div>
 
