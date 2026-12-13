@@ -12,6 +12,7 @@ import { getExchangeRateSnapshot } from '@/lib/currency/exchange-rate';
 import { computeItemCostSnapshot } from '@/lib/dropshipping/pricing';
 import { readCjSettings, filterPermittedOptions } from '@/lib/dropshipping/shipping-settings';
 import { buildCjOrderUpdate } from '@/lib/dropshipping/order-sync';
+import { runMultiParcelFulfillment } from '@/lib/dropshipping/fulfillment-parcels';
 
 export const SUPPLIER_STATUSES = ['pending','awaiting_supplier_quote','awaiting_payment_approval','submitted','supplier_paid','processing','shipped','delivered','failed','refund_required'] as const;
 
@@ -106,6 +107,12 @@ export async function runFulfillment(admin: any, input: {
     autoPayEnabled: settings.autoPayEnabled,
     sandbox, livePaymentsEnv: cjServer.livePaymentsAllowed(),
   });
+
+  // Phase 2: route multi-parcel orders to per-parcel fulfillment.
+  const _selectedParcels: any[] = Array.isArray(order.supplier_shipping_quote?.selectedParcels) ? order.supplier_shipping_quote.selectedParcels : [];
+  if (_selectedParcels.length > 1) {
+    return runMultiParcelFulfillment(admin, { order, items: cjItems, merchant, connection, token, approveSupplierPayment: input.approveSupplierPayment, settings, auth });
+  }
 
   try {
     // 1) Verify product/VID/inventory against CJ right now + backfill cost snapshots.

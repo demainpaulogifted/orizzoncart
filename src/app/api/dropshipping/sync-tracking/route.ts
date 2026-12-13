@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { getCJAccessToken, listCjOrders, getCjOrderDetail, fetchCjTracking } from '@/lib/dropshipping/cj/server';
 import { buildCjOrderUpdate, applyTrackingDetails } from '@/lib/dropshipping/order-sync';
+import { buildCjShipmentUpdate, aggregateShipmentStatus } from '@/lib/dropshipping/fulfillment-parcels';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,6 +35,34 @@ export async function POST(request: Request) {
 
   try {
     const token = await getCJAccessToken(connection, admin);
+    // Phase 2: per-parcel tracking sync when shipments exist.
+    const { data: ships } = await admin.from('order_supplier_shipments').select('*').eq('order_id', orderId);
+    if (ships && ships.length) {
+      for (const ship of ships) {
+        if (!ship.supplier_order_id) continue;
+        const cjOrderS = (await listCjOrders(ship.supplier_order_id, token)) || (await getCjOrderDetail(ship.supplier_order_id, token));
+        const upd = buildCjShipmentUpdate(ship, cjOrderS);
+        if (upd) {
+          const trackNumber = upd.tracking_number || ship.tracking_number;
+          if (trackNumber) {
+            const tracking = await fetchCjTracking(String(trackNumber), token).catch(() => null);
+            if (tracking?.lastMileCarrier) upd.tracking_carrier = String(tracking.lastMileCarrier);
+            const tstat = String(tracking?.trackingStatus || '').toLowerCase();
+            if (tstat.includes('deliver')) upd.fulfillment_status = 'delivered';
+            else if (tstat.includes('transit') || tstat.includes('shipped') || tstat.includes('picked')) upd.fulfillment_status = 'shipped';
+          }
+          await admin.from('order_supplier_shipments').update(upd).eq('id', ship.id);
+        }
+      }
+      const { data: freshShips } = await admin.from('order_supplier_shipments').select('*').eq('order_id', orderId);
+      const agg = aggregateShipmentStatus(freshShips || []);
+      await admin.from('orders').update({
+        supplier_fulfillment_status: agg.status, supplier_paid: agg.paid,
+        ...(agg.tracking_number ? { tracking_number: agg.tracking_number, supplier_tracking_number: agg.tracking_number } : {}),
+      }).eq('id', orderId).eq('merchant_id', merchant.id);
+      return NextResponse.json({ success: true, multiParcel: true, shipmentCount: ships.length, status: agg.status, tracking: agg.tracking_number || null });
+    }
+
     const cjOrder = (await listCjOrders(order.supplier_order_id, token)) || (await getCjOrderDetail(order.supplier_order_id, token));
     let fields = buildCjOrderUpdate(order, cjOrder);
     if (!fields) return NextResponse.json({ success: true, tracking: null, message: 'CJ did not return this order yet.' });

@@ -358,15 +358,16 @@ export default function TrackOrderPage() {
               )}
             </div>
 
-            {/* Tracking Number */}
+            {/* Tracking Number(s) */}
             <div className="text-center border-t pt-3">
               <p className="text-xs text-gray-500">
-                Tracking Number
+                {String(order.tracking_number || '').includes(',') ? 'Tracking Numbers' : 'Tracking Number'}
               </p>
-
-              <p className="font-mono font-bold text-gray-900">
-                {order.tracking_number}
-              </p>
+              {order.tracking_number ? String(order.tracking_number).split(',').map((t: string, i: number) => (
+                <p key={i} className="font-mono font-bold text-gray-900">{t.trim()}</p>
+              )) : (
+                <p className="font-mono font-bold text-gray-900">—</p>
+              )}
             </div>
           </div>
         )}

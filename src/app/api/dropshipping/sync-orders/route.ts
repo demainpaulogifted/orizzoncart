@@ -3,6 +3,7 @@ import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { getCJAccessToken, listCjOrders, fetchCjTracking } from '@/lib/dropshipping/cj/server';
 import { runFulfillment } from '@/lib/dropshipping/fulfillment';
 import { buildCjOrderUpdate, applyTrackingDetails } from '@/lib/dropshipping/order-sync';
+import { buildCjShipmentUpdate, aggregateShipmentStatus } from '@/lib/dropshipping/fulfillment-parcels';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -61,6 +62,8 @@ export async function GET(request: NextRequest) {
     try {
       const ctx = await merchantContext(order.merchant_id);
       if (!ctx) continue;
+      const { count: shipCount } = await admin.from('order_supplier_shipments').select('id', { count: 'exact', head: true }).eq('order_id', order.id);
+      if (shipCount && shipCount > 0) continue;
       const cjOrder = await listCjOrders(order.supplier_order_id, ctx.token);
       let fields = buildCjOrderUpdate(order, cjOrder);
       if (!fields) continue;
@@ -73,6 +76,46 @@ export async function GET(request: NextRequest) {
       if (error) throw error;
       synced++;
     } catch (e) { failed++; console.error('[CJ order-sync] sync failed:', e); }
+  }
+
+  // Phase 2: sync per-parcel shipments and aggregate to parent orders.
+  const { data: shipments } = await admin.from('order_supplier_shipments')
+    .select('id, order_id, merchant_id, supplier_order_id, supplier_payment_status, fulfillment_status, tracking_number')
+    .not('supplier_order_id', 'is', null)
+    .not('fulfillment_status', 'in', '("delivered","refund_required")')
+    .limit(100);
+  const multiOrderIds = new Set<string>();
+  for (const ship of shipments || []) {
+    multiOrderIds.add(ship.order_id);
+    try {
+      const ctx = await merchantContext(ship.merchant_id);
+      if (!ctx) continue;
+      const cjOrder = await listCjOrders(ship.supplier_order_id, ctx.token);
+      const upd = buildCjShipmentUpdate(ship, cjOrder);
+      if (upd) {
+        const trackNumber = upd.tracking_number || cjOrder?.trackNumber;
+        if (trackNumber) {
+          const tracking = await fetchCjTracking(String(trackNumber), ctx.token).catch(() => null);
+          if (tracking?.lastMileCarrier) upd.tracking_carrier = String(tracking.lastMileCarrier);
+          const tstat = String(tracking?.trackingStatus || '').toLowerCase();
+          if (tstat.includes('deliver')) upd.fulfillment_status = 'delivered';
+          else if (tstat.includes('transit') || tstat.includes('shipped') || tstat.includes('picked')) upd.fulfillment_status = 'shipped';
+        }
+        await admin.from('order_supplier_shipments').update(upd).eq('id', ship.id);
+      }
+      synced++;
+    } catch (e) { failed++; console.error('[CJ order-sync] shipment sync failed:', e); }
+  }
+  for (const oid of multiOrderIds) {
+    try {
+      const { data: ships } = await admin.from('order_supplier_shipments').select('*').eq('order_id', oid);
+      const agg = aggregateShipmentStatus(ships || []);
+      await admin.from('orders').update({
+        supplier_fulfillment_status: agg.status,
+        supplier_paid: agg.paid,
+        ...(agg.tracking_number ? { tracking_number: agg.tracking_number, supplier_tracking_number: agg.tracking_number } : {}),
+      }).eq('id', oid);
+    } catch (e) { failed++; }
   }
 
   return NextResponse.json({ success: true, reconciled, synced, failed });
