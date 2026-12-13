@@ -1,0 +1,35 @@
+name: CJ Pricing CI
+on:
+  push:
+    branches: [fix/cj-automatic-variant-pricing]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+      SUPABASE_SERVICE_ROLE_KEY: placeholder-service-role-key
+      CJ_CREDENTIALS_ENCRYPTION_KEY: ci-test-key-0123456789abcdef0123456789abcdef
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      NEXT_PUBLIC_ROOT_DOMAIN: example.test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type check
+        id: typecheck
+        run: npm run type-check
+      - name: Tests (includes CJ import + fulfillment regression suites)
+        id: test
+        if: ${{ !cancelled() }}
+        run: npm test
+      - name: Production build
+        id: build
+        if: ${{ !cancelled() }}
+        run: npm run build
