@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextRequest } from 'next/server';
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'U1' } } }) } })) }));
 vi.mock('@/lib/active-merchant', () => ({ getActiveMerchant: vi.fn(async () => ({ id: 'M1', user_id: 'U1', store_name: 'Store', country_code: 'US', currency_code: 'USD' })) }));
@@ -48,7 +49,7 @@ import { createClient as serverClient } from '@/lib/supabase/server';
 import { quotePricingFreightUSD } from '@/lib/dropshipping/freight';
 
 beforeEach(() => vi.clearAllMocks());
-const req = (body: any) => new Request('http://localhost/api/cj/pricing/research', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const req = (body: any) => new NextRequest('http://localhost/api/cj/pricing/research', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 describe('research API contract + auth', () => {
   it('rejects unauthenticated users', async () => {
