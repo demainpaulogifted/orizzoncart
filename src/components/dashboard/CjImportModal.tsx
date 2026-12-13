@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { formatCurrency } from '@/lib/format-currency';
 import CjProductPricingReview, { type ApprovedVariantPrice } from '@/components/cj/CjProductPricingReview';
+import { buildResearchRequest, buildImportPayload } from '@/lib/dropshipping/pricing-contract';
 
 export default function CjImportModal(props: { supplier: string; product: any; onClose: () => void; onImported: () => void }) {
   const [preview, setPreview] = useState<any>(null);
@@ -23,7 +24,7 @@ export default function CjImportModal(props: { supplier: string; product: any; o
     try {
       const res = await fetch('/api/cj/pricing/research', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ productId }),
+        body: JSON.stringify(buildResearchRequest(productId)),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Automatic pricing failed.');
@@ -55,16 +56,19 @@ export default function CjImportModal(props: { supplier: string; product: any; o
   async function submit(approved: ApprovedVariantPrice[] | null) {
     setSaving(true);
     try {
-      const variantPrices: Record<string, number> = {};
-      const variantSkus: Record<string, string> = {};
-      if (approved) {
-        for (const a of approved) { variantPrices[a.variantId] = a.price; variantSkus[a.variantId] = a.variantSku; }
-      } else {
-        for (const [vid, val] of Object.entries(manualPrices)) variantPrices[vid] = Number(val);
-      }
+      const payload = approved
+        ? buildImportPayload({ supplier: props.supplier, productId, approved, publish })
+        : {
+            supplier: props.supplier, productId, publish,
+            pricing: {
+              mode: 'per-variant' as const,
+              variantPrices: Object.fromEntries(Object.entries(manualPrices).map(([vid, val]) => [vid, Number(val)])),
+              variantSkus: {},
+            },
+          };
       const res = await fetch('/api/dropshipping/import', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ supplier: props.supplier, productId, pricing: { mode: 'per-variant', variantPrices, variantSkus }, publish }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Import failed.');
