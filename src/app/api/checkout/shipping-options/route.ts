@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
-import { quoteCjShipping } from '@/lib/dropshipping/freight';
+import { quoteCjShippingPackages } from '@/lib/dropshipping/freight-packages';
 import { readCjSettings, filterPermittedOptions } from '@/lib/dropshipping/shipping-settings';
 import { toCustomerOptions } from '@/lib/dropshipping/checkout-quote';
 import { getShippingZoneForState, getShippingZoneFee } from '@/lib/shipping-utils';
@@ -9,14 +9,12 @@ import { getShippingZoneForState, getShippingZoneFee } from '@/lib/shipping-util
 export const dynamic = 'force-dynamic';
 
 /**
- * Customer-facing CJ shipping quotation. Identifies the merchant by store_slug,
- * uses that merchant's own CJ credentials server-side (via quoteCjShipping),
- * and the country already permitted by the existing marketplace rules.
- * No credentials, no country selector, no invented options.
+ * Customer-facing CJ multi-parcel quotation. Each warehouse/carrier parcel is
+ * quoted separately with real CJ freight; one FX snapshot prices all parcels.
+ * Unshippable items are named so the customer can remove them. No invented
+ * shipping, no fallback to the merchant flat fee when CJ items are present.
  */
 export async function POST(request: NextRequest) {
-  // Once CJ products are identified, every later error must keep has_cj_items: true
-  // so the checkout never falls back to the merchant's ordinary delivery fee.
   let cjIdentified = false;
   try {
     const body = await request.json();
@@ -33,14 +31,11 @@ export async function POST(request: NextRequest) {
       .eq('store_slug', storeSlug).maybeSingle();
     if (!merchant) return NextResponse.json({ error: 'Store not found.' }, { status: 404 });
 
-    // Existing country restriction — identical to checkout/initialize. Do not relax.
     const marketplaceCountry = await getMarketplaceCountryCode();
     const merchantCountry = String(merchant.country_code || '').toUpperCase();
     const currencyCode = String(merchant.currency_code || '').toUpperCase();
     if (!merchantCountry || !currencyCode) return NextResponse.json({ error: 'This store has not configured its country and currency.' }, { status: 400 });
-    if (merchantCountry !== marketplaceCountry) {
-      return NextResponse.json({ error: 'This store does not belong to your selected country marketplace.' }, { status: 403 });
-    }
+    if (merchantCountry !== marketplaceCountry) return NextResponse.json({ error: 'This store does not belong to your selected country marketplace.' }, { status: 403 });
     const expired = merchant.maintenance_expires_at && new Date(merchant.maintenance_expires_at) < new Date();
     if (expired || merchant.is_active !== true || merchant.is_verified !== true || merchant.is_on_marketplace !== true ||
       merchant.payment_receiving_status !== 'ACTIVE' || merchant.cart_status !== 'ENABLED' || merchant.checkout_status !== 'ENABLED') {
@@ -52,6 +47,7 @@ export async function POST(request: NextRequest) {
       .select('id, name, price, is_active, is_digital, supplier, supplier_product_id, variants, stock, track_inventory, allow_backorders')
       .in('id', productIds).eq('merchant_id', merchant.id);
     const valid = (products || []).filter((p: any) => p.is_active);
+    const nameById = new Map<string, string>(valid.map((p: any) => [String(p.id), String(p.name || '')]));
 
     const cjItems: Array<{ vid: string; quantity: number; product_id: string }> = [];
     let nonCjPhysicalSubtotal = 0;
@@ -84,22 +80,30 @@ export async function POST(request: NextRequest) {
 
     let quote;
     try {
-      quote = await quoteCjShipping(admin, {
+      quote = await quoteCjShippingPackages(admin, {
         merchantId: merchant.id, storeCurrency: currencyCode, items: cjItems,
         destination: { countryCode: merchantCountry, province: state, zip },
       });
     } catch (e: any) {
-      return NextResponse.json({ error: e?.message || 'Verified supplier shipping is unavailable for this destination.', code: e?.code || 'SUPPLIER_FREIGHT_UNAVAILABLE', has_cj_items: true }, { status: 422 });
+      return NextResponse.json({ error: e?.message || 'Verified supplier shipping is unavailable for this destination.', code: e?.code || 'SUPPLIER_FREIGHT_UNAVAILABLE', has_cj_items: true, unshippable: e?.unshippable || [] }, { status: 422 });
     }
 
-    const filtered = filterPermittedOptions(quote.options, permitted);
-    if (!filtered.length) {
-      return NextResponse.json({ error: 'No CJ shipping method is available for this destination with your current selection. Delivery is unavailable.', code: 'NO_SHIPPING_OPTIONS', has_cj_items: true }, { status: 422 });
+    const packages: any[] = [];
+    for (const p of quote.packages) {
+      const opts = filterPermittedOptions(p.options, permitted);
+      if (!opts.length) {
+        return NextResponse.json({ error: `No CJ shipping method is available for the parcel from ${p.origin}. Delivery is unavailable.`, code: 'NO_SHIPPING_OPTIONS', has_cj_items: true }, { status: 422 });
+      }
+      const customer = toCustomerOptions(opts, quote.fx);
+      if (!customer) return NextResponse.json({ error: 'Exchange rate unavailable - supplier shipping cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE', has_cj_items: true }, { status: 422 });
+      packages.push({
+        group_key: p.group_key, origin: p.origin,
+        items: p.items.map((i: any) => ({ ...i, product_name: nameById.get(String(i.product_id)) || '' })),
+        options: customer,
+      });
     }
-    const options = toCustomerOptions(filtered, quote.fx);
-    if (!options) return NextResponse.json({ error: 'Exchange rate unavailable - supplier shipping cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE', has_cj_items: true }, { status: 422 });
+    const unshippable = (quote.unshippable || []).map((u: any) => ({ ...u, product_name: nameById.get(String(u.product_id)) || '' }));
 
-    // Merchant delivery fee applies only to the non-CJ physical part of a mixed cart.
     let merchantFee: number | null = 0;
     let merchantLabel = 'Store delivery';
     if (nonCjPhysicalSubtotal > 0) {
@@ -126,7 +130,8 @@ export async function POST(request: NextRequest) {
       has_cj_items: true,
       currency: currencyCode,
       destination_country: merchantCountry,
-      options,
+      packages,
+      unshippable,
       shipping_quote_id: quote.quoteId,
       shipping_quote_quoted_at: quote.quotedAt,
       shipping_quote_expires_at: quote.expiresAt,
@@ -136,9 +141,6 @@ export async function POST(request: NextRequest) {
     });
   } catch (e: any) {
     console.error('Shipping options error:', e);
-    return NextResponse.json(
-      { error: e?.message || 'Could not quote shipping.', ...(cjIdentified ? { has_cj_items: true } : {}) },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: e?.message || 'Could not quote shipping.', ...(cjIdentified ? { has_cj_items: true } : {}) }, { status: 500 });
   }
 }

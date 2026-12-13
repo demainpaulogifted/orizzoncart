@@ -11,10 +11,10 @@ import {
 import { resolveMerchantProvider, validateProviderSupport } from '@/lib/payments/provider-capabilities';
 import { initializeFlutterwavePayment } from '@/lib/payments/flutterwave-engine';
 import { getPayPalToken, createPayPalOrder, type PayPalEnv } from '@/lib/payments/paypal-engine';
-import { quoteCjShipping } from '@/lib/dropshipping/freight';
+import { quoteCjShippingPackages } from '@/lib/dropshipping/freight-packages';
 import { convertUsd, round2 } from '@/lib/currency/exchange-rate';
 import { readCjSettings, filterPermittedOptions } from '@/lib/dropshipping/shipping-settings';
-import { validateSelectedQuote, toCustomerOptions } from '@/lib/dropshipping/checkout-quote';
+import { validatePackageSelections, toCustomerOptions } from '@/lib/dropshipping/checkout-quote';
 import { computeItemCostSnapshot } from '@/lib/dropshipping/pricing';
 
 export const dynamic = 'force-dynamic';
@@ -472,10 +472,12 @@ export async function POST(request: NextRequest) {
     }
 
     if (cjItems.length && isStandardDelivery) {
-      const method = String(body.supplier_shipping_method || '').trim();
-      const origin = String(body.supplier_origin || '').trim() || null;
       const quoteId = String(body.shipping_quote_id || '').trim();
-      if (!method || !quoteId) {
+      const legacyMethod = String(body.supplier_shipping_method || '').trim();
+      const legacyOrigin = String(body.supplier_origin || '').trim() || null;
+      let selections: Array<{ group_key: string; logistic_name: string; origin: string }> | null =
+        Array.isArray(body.supplier_shipping_selections) ? body.supplier_shipping_selections : null;
+      if (!quoteId) {
         return NextResponse.json(
           { error: 'Please choose one of the available CJ shipping options before paying.', code: 'SHIPPING_SELECTION_REQUIRED' },
           { status: 400 }
@@ -483,12 +485,12 @@ export async function POST(request: NextRequest) {
       }
       const quoteItems = cjItems.map((oi: any) => ({ vid: oi.cj_vid, quantity: oi.quantity, product_id: oi.product_id }));
       const { data: storedQuote } = await supabase.from('dropshipping_shipping_quotes')
-        .select('id, destination, options, selected, fx, quoted_at, expires_at, items')
+        .select('id, destination, options, selected, fx, quoted_at, expires_at, items, packages')
         .eq('id', quoteId).eq('merchant_id', merchant.id).maybeSingle();
 
       // Fresh server-verified quote. Browser amounts/carriers/origins/FX are never trusted.
       try {
-        supplierQuote = await quoteCjShipping(supabase, {
+        supplierQuote = await quoteCjShippingPackages(supabase, {
           merchantId: merchant.id,
           storeCurrency: currencyCode,
           items: quoteItems,
@@ -512,24 +514,41 @@ export async function POST(request: NextRequest) {
         .select('meta').eq('merchant_id', merchant.id).eq('supplier', 'cj').eq('status', 'connected').maybeSingle();
       const permitted = readCjSettings(cjConnection).allowedShippingMethods;
 
-      const check = validateSelectedQuote({
-        stored: storedQuote ? { expiresAt: storedQuote.expires_at, selected: storedQuote.selected, options: storedQuote.options, destination: storedQuote.destination, items: storedQuote.items } : null,
-        freshOptions: supplierQuote.options,
-        freshItems: quoteItems,
-        method, origin, destinationCountry: merchantCountry, permitted,
+      if (!selections && legacyMethod && supplierQuote.packages.length === 1) {
+        const p0 = supplierQuote.packages[0];
+        selections = [{ group_key: p0.group_key, logistic_name: legacyMethod, origin: legacyOrigin || p0.origin }];
+      }
+      if (!selections || !selections.length) {
+        return NextResponse.json(
+          { error: 'Please choose one shipping option for each parcel before paying.', code: 'SHIPPING_SELECTION_REQUIRED' },
+          { status: 400 }
+        );
+      }
+      const check = validatePackageSelections({
+        stored: storedQuote ? { expiresAt: storedQuote.expires_at, packages: storedQuote.packages, destination: storedQuote.destination } : null,
+        freshPackages: supplierQuote.packages,
+        selections, destinationCountry: merchantCountry, permitted,
       });
       if (!check.ok) {
         return NextResponse.json({
           error: check.reason,
           code: check.code,
-          shipping_options: toCustomerOptions(filterPermittedOptions(supplierQuote.options, permitted), supplierQuote.fx) || [],
+          shipping_packages: supplierQuote.packages.map((p: any) => ({
+            group_key: p.group_key, origin: p.origin, items: p.items,
+            options: toCustomerOptions(filterPermittedOptions(p.options, permitted), supplierQuote.fx) || [],
+          })),
           shipping_quote_id: supplierQuote.quoteId,
           shipping_quote_expires_at: supplierQuote.expiresAt,
           currency: currencyCode,
         }, { status: 409 });
       }
-      supplierQuote.selected = check.selected;
-      const freightStore = convertUsd(check.selected.totalUSD, fxCostSnapshot);
+      supplierQuote.selectedParcels = check.selected;
+      supplierQuote.selected = {
+        ...check.selected[0].option,
+        logisticName: check.selected.map((s: any) => `${s.option.logisticName} (${s.origin})`).join(' + '),
+        totalUSD: check.totalUSD,
+      };
+      const freightStore = convertUsd(check.totalUSD, fxCostSnapshot);
       if (freightStore == null) {
         return NextResponse.json({ error: 'Exchange rate unavailable - supplier shipping cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE' }, { status: 422 });
       }
@@ -709,7 +728,7 @@ export async function POST(request: NextRequest) {
 
           supplier_shipping_cost_usd: supplierQuote?.selected?.totalUSD ?? null,
           supplier_shipping_method: supplierQuote?.selected?.logisticName ?? null,
-          supplier_shipping_quote: supplierQuote ? { selected: supplierQuote.selected, options: supplierQuote.options, fx: supplierQuote.fx, quotedAt: supplierQuote.quotedAt, expiresAt: supplierQuote.expiresAt, quoteId: supplierQuote.quoteId, destination: supplierQuote.destination } : null,
+          supplier_shipping_quote: supplierQuote ? { selected: supplierQuote.selected, selectedParcels: supplierQuote.selectedParcels, packages: supplierQuote.packages, options: supplierQuote.options, fx: supplierQuote.fx, quotedAt: supplierQuote.quotedAt, expiresAt: supplierQuote.expiresAt, quoteId: supplierQuote.quoteId, destination: supplierQuote.destination } : null,
           supplier_fx_snapshot: fxCostSnapshot,
           shipping_country_code: merchantCountry,
 

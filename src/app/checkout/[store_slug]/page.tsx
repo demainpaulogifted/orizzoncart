@@ -39,9 +39,18 @@ type CjShippingOption = {
   total_store: number;
 };
 
+type CjPackage = {
+  group_key: string;
+  origin: string;
+  items: Array<{ product_id: string; vid: string; quantity: number; product_name?: string }>;
+  options: CjShippingOption[];
+};
+type CjUnshippable = { product_id?: string; vid: string; quantity: number; product_name?: string; reason: string };
 type CjQuote = {
   has_cj_items: boolean;
   options?: CjShippingOption[];
+  packages?: CjPackage[];
+  unshippable?: CjUnshippable[];
   shipping_quote_id?: string;
   shipping_quote_expires_at?: string;
   merchant_delivery_fee?: number | null;
@@ -134,7 +143,7 @@ export default function CheckoutPage() {
   const [cjQuote, setCjQuote] = useState<CjQuote | null>(null);
   const [cjLoading, setCjLoading] = useState(false);
   const [cjError, setCjError] = useState("");
-  const [selectedShipping, setSelectedShipping] = useState<CjShippingOption | null>(null);
+  const [selectedByGroup, setSelectedByGroup] = useState<Record<string, CjShippingOption>>({});
 
   const loadCart = useCallback(async () => {
     if (!slug) {
@@ -211,7 +220,7 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (!slug || method !== "DELIVERY" || cart.length === 0) {
       setCjQuote(null);
-      setSelectedShipping(null);
+      setSelectedByGroup({});
       setCjError("");
       return;
     }
@@ -233,12 +242,12 @@ export default function CheckoutPage() {
         if (cancelled) return;
         if (!res.ok) {
           setCjQuote(data?.has_cj_items === true ? { has_cj_items: true } : null);
-          setSelectedShipping(null);
+          setSelectedByGroup({});
           setCjError(data.error || "Delivery is unavailable for this destination.");
           return;
         }
         setCjQuote(data);
-        setSelectedShipping(null);
+        setSelectedByGroup({});
       } catch {
         if (!cancelled) setCjError("Could not load shipping options. Please try again.");
       } finally {
@@ -300,7 +309,11 @@ export default function CheckoutPage() {
     (item) => String(item.supplier || "").toLowerCase() !== "cj" && !item.is_digital
   );
 
-  const cjFreight = hasCjItems ? Number(selectedShipping?.total_store || 0) : 0;
+  const cjPackages = cjQuote?.packages || [];
+  const allParcelsSelected = cjPackages.length > 0 && cjPackages.every((p) => !!selectedByGroup[p.group_key]);
+  const cjFreight = hasCjItems
+    ? cjPackages.reduce((s, p) => s + Number(selectedByGroup[p.group_key]?.total_store || 0), 0)
+    : 0;
   const merchantFee = hasCjItems
     ? Number(cjQuote?.merchant_delivery_fee || 0)
     : method === "DELIVERY"
@@ -394,8 +407,12 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (method === "DELIVERY" && hasCjItems && !selectedShipping) {
-      setError("Please select one of the available CJ shipping options before paying.");
+    if (method === "DELIVERY" && hasCjItems && (cjQuote?.unshippable?.length || 0) > 0) {
+      setError("Some items cannot be shipped to your address. Remove them from your cart to continue.");
+      return;
+    }
+    if (method === "DELIVERY" && hasCjItems && !allParcelsSelected) {
+      setError("Please select a shipping option for every parcel before paying.");
       return;
     }
 
@@ -433,23 +450,28 @@ export default function CheckoutPage() {
           shipping_zone_id: method === "DELIVERY" ? matchedZone?.id || null : null,
           shipping_zone_name: method === "DELIVERY" ? matchedZone?.zone_name || null : null,
           shipping_quote_id: hasCjItems ? cjQuote?.shipping_quote_id || null : null,
-          supplier_shipping_method: hasCjItems ? selectedShipping?.logistic_name || null : null,
-          supplier_origin: hasCjItems ? selectedShipping?.origin || null : null,
+          supplier_shipping_selections: hasCjItems
+            ? cjPackages.map((p) => ({
+                group_key: p.group_key,
+                logistic_name: selectedByGroup[p.group_key]?.logistic_name || "",
+                origin: selectedByGroup[p.group_key]?.origin || p.origin,
+              }))
+            : null,
         }),
       });
 
       const data = await response.json();
       if (!response.ok) {
-        if (response.status === 409 && Array.isArray(data.shipping_options)) {
+        if (response.status === 409 && Array.isArray(data.shipping_packages)) {
           setCjQuote({
             has_cj_items: true,
-            options: data.shipping_options,
+            packages: data.shipping_packages,
             shipping_quote_id: data.shipping_quote_id,
             shipping_quote_expires_at: data.shipping_quote_expires_at,
             merchant_delivery_fee: cjQuote?.merchant_delivery_fee ?? 0,
             merchant_delivery_label: cjQuote?.merchant_delivery_label,
           });
-          setSelectedShipping(null);
+          setSelectedByGroup({});
           setError(data.error || "Shipping options changed. Please select again and confirm.");
           setPaying(false);
           return;
@@ -628,27 +650,37 @@ export default function CheckoutPage() {
                     {cjError} Payment is disabled until a shipping option is available and selected.
                   </div>
                 )}
-                {hasCjItems && !cjLoading && (cjQuote?.options || []).map((opt) => {
-                  const key = `${opt.logistic_name}|${opt.origin}`;
-                  const active = selectedShipping && `${selectedShipping.logistic_name}|${selectedShipping.origin}` === key;
-                  return (
-                    <button
-                      type="button" key={key}
-                      onClick={() => setSelectedShipping(opt)}
-                      className={`w-full rounded-xl border-2 p-4 text-left transition-colors ${active ? "border-purple-500 bg-purple-50" : "border-gray-200"}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-bold text-gray-900">🚚 {opt.logistic_name}</p>
-                        <p className="text-sm font-extrabold text-purple-700">{money(opt.total_store, store.currency_code)}</p>
-                      </div>
-                      <p className="mt-0.5 text-xs text-gray-500">
-                        Estimated delivery: {opt.aging_label} • Ships from {opt.origin}
-                      </p>
-                    </button>
-                  );
-                })}
-                {hasCjItems && !cjLoading && !selectedShipping && !cjError && (
-                  <p className="text-xs font-bold text-amber-700">Select one shipping option to continue. Nothing is pre-selected.</p>
+                {hasCjItems && !cjLoading && (cjQuote?.unshippable?.length || 0) > 0 && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">
+                    These items cannot be shipped to your address: {(cjQuote?.unshippable || []).map((u) => u.product_name || u.vid).join(", ")}. Remove them from your cart to continue.
+                  </div>
+                )}
+                {hasCjItems && !cjLoading && cjPackages.map((p, pi) => (
+                  <div key={p.group_key} className="space-y-2 rounded-xl border border-gray-200 p-3">
+                    <p className="text-xs font-bold text-gray-700">
+                      Parcel {pi + 1} · ships from {p.origin} · {(p.items || []).map((i) => `${i.product_name || i.vid} ×${i.quantity}`).join(", ")}
+                    </p>
+                    {(p.options || []).map((opt) => {
+                      const sel = selectedByGroup[p.group_key];
+                      const active = sel && `${sel.logistic_name}|${sel.origin}` === `${opt.logistic_name}|${opt.origin}`;
+                      return (
+                        <button
+                          type="button" key={`${p.group_key}|${opt.logistic_name}|${opt.origin}`}
+                          onClick={() => setSelectedByGroup((cur) => ({ ...cur, [p.group_key]: opt }))}
+                          className={`w-full rounded-xl border-2 p-3 text-left transition-colors ${active ? "border-purple-500 bg-purple-50" : "border-gray-200"}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-bold text-gray-900">🚚 {opt.logistic_name}</p>
+                            <p className="text-sm font-extrabold text-purple-700">{money(opt.total_store, store.currency_code)}</p>
+                          </div>
+                          <p className="mt-0.5 text-xs text-gray-500">Estimated delivery: {opt.aging_label}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+                {hasCjItems && !cjLoading && !allParcelsSelected && !cjError && (
+                  <p className="text-xs font-bold text-amber-700">Select one shipping option for each parcel to continue. Nothing is pre-selected.</p>
                 )}
                 {hasCjItems && Number(cjQuote?.merchant_delivery_fee || 0) > 0 && (
                   <p className="text-xs text-gray-500">
@@ -716,10 +748,10 @@ export default function CheckoutPage() {
                   <>
                     <div className="flex justify-between">
                       <span className="text-gray-500">
-                        Supplier shipping{selectedShipping ? ` (${selectedShipping.logistic_name})` : ""}
+                        Supplier shipping{cjPackages.length > 1 ? ` (${cjPackages.length} parcels)` : ""}
                       </span>
                       <span className="font-bold">
-                        {cjError ? "Unavailable" : selectedShipping ? money(cjFreight, store.currency_code) : "Select an option"}
+                        {cjError ? "Unavailable" : allParcelsSelected ? money(cjFreight, store.currency_code) : "Select options"}
                       </span>
                     </div>
                     {Number(cjQuote?.merchant_delivery_fee || 0) > 0 && (
@@ -750,7 +782,7 @@ export default function CheckoutPage() {
                   paying || loading || cart.length === 0 ||
                   (method !== "PICKUP" && !addressComplete) ||
                   (hasCjItems && method !== "DELIVERY") ||
-                  (method === "DELIVERY" && (cjLoading || !!cjError || (hasCjItems && !selectedShipping)))
+                  (method === "DELIVERY" && (cjLoading || !!cjError || (hasCjItems && (!allParcelsSelected || (cjQuote?.unshippable?.length || 0) > 0))))
                 }
                 className="w-full rounded-xl bg-green-600 py-4 font-extrabold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
