@@ -69,7 +69,7 @@ export async function researchRetailPrice(input: RetailResearchInput): Promise<R
       const needed = Math.min(Math.max(2, Math.ceil(qTokens.length * 0.4)), Math.max(1, qTokens.length));
       if (qTokens.length && overlap < needed) continue;
       const acc = title.match(ACCESSORY);
-      if (acc && !new RegExp(`\\b${acc[1]}\\b`, 'i').test(input.productTitle)) continue;
+      if (acc && !tokens(input.productTitle).includes(acc[1].toLowerCase())) continue;
       comparable.push({ price, link });
     }
 
