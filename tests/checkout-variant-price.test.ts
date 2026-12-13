@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextRequest } from 'next/server';
 
 vi.mock('@/lib/geo/marketplace-country', () => ({ getMarketplaceCountryCode: vi.fn(async () => 'US') }));
 vi.mock('@/lib/utils', () => ({ generateOrderNumber: () => 'ORD-TEST' }));
@@ -49,7 +50,7 @@ import { POST } from '@/app/api/checkout/initialize/route';
 beforeEach(() => { orders.length = 0; itemRows.length = 0; vi.clearAllMocks();
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ status: true, data: { authorization_url: 'https://pay.example/checkout' } }) })));
 });
-const req = (items: any[]) => new Request('http://localhost/api/checkout/initialize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ store_slug: 'test', items, customer: { email: 'a@b.com', name: 'A', state: 'TX' }, shipping_mode: 'DELIVERY' }) });
+const req = (items: any[]) => new NextRequest('http://localhost/api/checkout/initialize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ store_slug: 'test', items, customer: { email: 'a@b.com', name: 'A', state: 'TX' }, shipping_mode: 'DELIVERY' }) });
 
 describe('checkout charges the selected variant price', () => {
   it('uses variant sellingPrice, not product.price', async () => {
