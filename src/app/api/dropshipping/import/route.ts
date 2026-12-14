@@ -8,6 +8,7 @@ import { getExchangeRateSnapshot } from '@/lib/currency/exchange-rate';
 import { loadMerchantPricingConfig, landedCostStore, validateApprovedPrice, verifyVariantSubmission } from '@/lib/dropshipping/advanced-pricing';
 import { readCachedResearch } from '@/lib/dropshipping/retail-research';
 import { buildCjDescriptionHtml } from '@/lib/products/description';
+import { persistImagesInPlace, persistImageUrl } from '@/lib/products/image-storage';
 
 export const maxDuration = 60;
 
@@ -118,6 +119,7 @@ export async function POST(request: Request) {
       ...collectImages(specs?.productImageSet), ...collectImages(specs?.bigImage),
       ...variants.map((v) => v.image).filter(Boolean) as string[],
     ])].slice(0, 50).map((url) => ({ url }));
+    await persistImagesInPlace(admin, images);
     const videos = collectImages(cj.videoList).slice(0, 10);
     const totalInventory = variants.reduce((s, v) => s + Math.max(0, v.inventory), 0);
     const categoryParts = String(cj.category || specs?.categoryName || '').split(/[>/]/);
@@ -164,6 +166,7 @@ export async function POST(request: Request) {
       review_status: isActive ? 'published' : 'draft',
     };
 
+    for (const v of variants) { if (v.image) v.image = await persistImageUrl(admin, v.image); }
     const { data: product, error: insertError } = await admin.from('products').insert({
       merchant_id: merchant.id, name: title, slug,
       description: description.text,
