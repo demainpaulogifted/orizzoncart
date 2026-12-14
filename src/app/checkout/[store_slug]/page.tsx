@@ -3,8 +3,8 @@ import { formatCurrency } from "@/lib/format-currency";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import Image from "next/image";
 import { toast } from "sonner";
+import { SafeImage } from "@/components/ui/SafeImage";
 import {
   getSharedCart,
   updateSharedCartItem,
@@ -712,7 +712,7 @@ export default function CheckoutPage() {
                   return (
                     <div key={key} className="flex items-center gap-3 border-b border-gray-100 pb-3">
                       <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-gray-100">
-                        {imageUrl && <Image src={imageUrl} alt={item.name} fill sizes="56px" className="object-cover" />}
+                        {imageUrl && <SafeImage src={imageUrl} alt={item.name} fill className="object-cover" />}
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-bold text-gray-900">{item.name}</p>

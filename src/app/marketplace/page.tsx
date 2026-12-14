@@ -6,6 +6,7 @@ import { cookies } from 'next/headers';
 import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { THEMES } from '@/lib/themes';
 import { ProductCardAddButton } from '@/components/marketplace/ProductCardAddButton';
+import { SafeImage } from '@/components/ui/SafeImage';
 import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottomNav';
 import { FlashSaleBanner } from '@/components/marketplace/FlashSaleBanner';
 import { VisitorPushOptIn } from '@/components/marketplace/VisitorPushOptIn';
@@ -403,7 +404,7 @@ export default async function MarketplacePage() {
                     >
                       <div className="relative aspect-square bg-gray-100">
                         {img ? (
-                          <img src={img} alt={p.name} className="w-full h-full object-cover" />
+                          <SafeImage src={img} alt={p.name} className="w-full h-full object-cover" />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center text-gray-300 text-3xl">
                             📦
@@ -472,7 +473,7 @@ export default async function MarketplacePage() {
                     >
                       <div className="relative aspect-square bg-gray-100">
                         {img ? (
-                          <img src={img} alt={p.name} className="w-full h-full object-cover" />
+                          <SafeImage src={img} alt={p.name} className="w-full h-full object-cover" />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center text-gray-300 text-3xl">
                             📦

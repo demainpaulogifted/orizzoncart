@@ -2,8 +2,8 @@
 import { formatCurrency } from "@/lib/format-currency";
 
 import { useCallback, useEffect, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
+import { SafeImage } from "@/components/ui/SafeImage";
 import {
   ArrowLeft,
   ExternalLink,
@@ -350,13 +350,7 @@ export default function MarketplaceCartPage() {
                         >
                           <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-gray-100 bg-gray-50 sm:h-16 sm:w-16">
                             {imageUrl ? (
-                              <Image
-                                src={imageUrl}
-                                alt={item.name}
-                                fill
-                                sizes="96px"
-                                className="object-cover"
-                              />
+                              <SafeImage src={imageUrl} alt={item.name} fill className="object-cover" />
                             ) : (
                               <div className="flex h-full w-full items-center justify-center text-3xl">
                                 {item.is_digital ? "📄" : "🛍️"}

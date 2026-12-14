@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { SafeImage } from '@/components/ui/SafeImage';
 
 function normalizeImages(images: unknown): string[] {
   if (!Array.isArray(images)) return [];
@@ -44,12 +45,7 @@ export function ProductImageGallery({
   return (
     <div className="relative aspect-square bg-gray-100">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={current}
-        alt={alt}
-        className="w-full h-full object-cover"
-        onClick={next}
-      />
+      <SafeImage src={current} alt={alt} className="w-full h-full object-cover" onClick={next} />
 
       {list.length > 1 ? (
         <>
