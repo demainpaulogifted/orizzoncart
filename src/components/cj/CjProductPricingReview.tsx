@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, RefreshCw, CheckCircle, AlertTriangle } from 'lucide-react';
 import { formatCurrency } from '@/lib/format-currency';
+import { SafeImage } from '@/components/ui/SafeImage';
 import type { PricingConfig, ResearchData, VariantPricingResult } from '@/lib/dropshipping/advanced-pricing';
 
 export interface ApprovedVariantPrice { variantId: string; variantSku: string; price: number; }
@@ -37,7 +38,7 @@ export function CjProductPricingReview(props: Props) {
   const rows = variants.map((v) => {
     const p = Number(prices[v.variantId]);
     const valid = Number.isFinite(p) && p > 0;
-    const profit = valid && v.landedCost != null ? Math.round((p - v.landedCost) * 100) / 100 : null;
+    const profit = valid && v.supplierCostStore != null ? Math.round((p - v.supplierCostStore) * 100) / 100 : null;
     const marginPct = valid && profit != null ? Math.round((profit / p) * 10000) / 100 : null;
     const belowMin = valid && v.minProfitablePrice != null && p < v.minProfitablePrice - 1e-9;
     return { v, p, valid, profit, marginPct, belowMin };
@@ -53,7 +54,7 @@ export function CjProductPricingReview(props: Props) {
   return (
     <div className="space-y-4">
       <div className="flex gap-3">
-        {product.image && <img src={product.image} alt="" className="w-16 h-16 rounded-xl object-cover border" />}
+        {product.image && <SafeImage src={product.image} alt="" className="w-16 h-16 rounded-xl object-cover border" />}
         <div className="min-w-0">
           <p className="font-bold text-sm line-clamp-2">{product.title}</p>
           <p className="text-xs text-gray-500">CJ ID: {product.id}{product.sku ? ` · SKU ${product.sku}` : ''} · {product.category}</p>
@@ -74,14 +75,12 @@ export function CjProductPricingReview(props: Props) {
       </div>
 
       {!fx && <p className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">Exchange rate unavailable — store-currency prices cannot be calculated. Try Recalculate shortly.</p>}
-      {Object.keys(shipping.unavailable || {}).length > 0 && (
-        <p className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">
-          Shipping unavailable for {Object.keys(shipping.unavailable).length} variant(s). Their landed cost excludes freight; real CJ freight is quoted at checkout. Import will be saved as a draft.
-        </p>
-      )}
+      <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg p-2">
+        Shipping is calculated by CJ during customer checkout and is not included in this product price.
+      </p>
 
       <div className="flex items-center justify-between">
-        <p className="text-xs text-gray-600">Target margin {(config.targetGrossMargin * 100).toFixed(0)}% · min {(config.minGrossMargin * 100).toFixed(0)}% · min profit {formatCurrency(config.minProfitAmount, cur)} · ending {config.priceEndingRule}</p>
+        <p className="text-xs text-gray-600">Universal rule: supplier cost × 1.58, converted to {cur}. Shipping is quoted separately at checkout.</p>
         <div className="flex gap-2">
           <button onClick={() => setPrices(Object.fromEntries(variants.map((v) => [v.variantId, v.recommendedSellingPrice != null ? String(v.recommendedSellingPrice) : ''])))}
             className="px-2 py-1 text-xs font-bold rounded-lg bg-gray-100">Reset</button>

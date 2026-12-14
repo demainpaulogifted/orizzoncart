@@ -183,6 +183,7 @@ export async function POST(request: Request) {
       supplier_cost: cheapestCost, supplier_shipping_cost: 0,
       currency_code: locale.currency, metadata,
       auto_sync_price: false, auto_sync_stock: true,
+      manual_price: false, pricing_source: 'auto',
     }).select('id, name, slug, price, currency_code, supplier_product_id, supplier_cost, is_active').single();
 
     if (insertError) {
