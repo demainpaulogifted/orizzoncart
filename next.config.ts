@@ -9,6 +9,8 @@ const nextConfig: NextConfig = {
     optimizePackageImports: ['lucide-react', 'date-fns', 'recharts'],
   },
   images: {
+    // Serve original storage URLs directly; bypass Vercel optimization quota (402).
+    unoptimized: true,
     remotePatterns: [
       { protocol: 'https', hostname: '**' },
     ],
