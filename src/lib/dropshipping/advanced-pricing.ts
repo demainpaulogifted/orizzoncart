@@ -15,7 +15,7 @@ export interface PricingConfig {
 }
 
 export const DEFAULT_PRICING_CONFIG: PricingConfig = {
-  targetGrossMargin: 0.37, minGrossMargin: 0, fixedMarkup: 0,
+  targetGrossMargin: 0.37, minGrossMargin: 0, fixedMarkup: 0.2,
   minProfitAmount: 0, priceEndingRule: 'none', marketPositioning: 'competitive',
 };
 
@@ -151,9 +151,9 @@ export function calculateVariantPricing(
 }
 
 /** Server-side validation of a merchant-approved price. No client override is honoured. */
-export function validateApprovedPrice(price: unknown, landedCost: number, _cfg: PricingConfig):
+export function validateApprovedPrice(price: unknown, landedCost: number, cfg: PricingConfig):
   { ok: boolean; reason?: string; marginPct?: number; profit?: number; minRequired: number } {
-  const minRequired = round2(landedCost); // product cost only; shipping excluded
+  const minRequired = round2(minimumRequiredPrice(landedCost, cfg)); // floor = product cost x1.2; shipping excluded
   const p = Number(price);
   if (!Number.isFinite(p) || p <= 0) return { ok: false, reason: 'Price must be a positive number.', minRequired };
   if (p > 10_000_000) return { ok: false, reason: 'Price is unrealistically large.', minRequired };

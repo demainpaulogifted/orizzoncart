@@ -70,7 +70,7 @@ export function CjProductPricingReview(props: Props) {
             <p className="text-[11px] opacity-80">{new Date(research.timestamp).toLocaleString()} · {research.sources.slice(0, 3).join(' · ')}</p>
           </>
         ) : (
-          <p className="flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0" /><span>{research.explanation || 'Retail research unavailable — margin-based pricing is used. You can still import.'}</span></p>
+          <p className="flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0" /><span>Retail comparison is unavailable for this market — pricing uses the universal 1.58 rule. You can still import.</span></p>
         )}
       </div>
 
@@ -102,14 +102,9 @@ export function CjProductPricingReview(props: Props) {
             <p className="text-gray-600">
               Cost: <strong>{formatCurrency(v.cjCostUsd, 'USD')}</strong>
               {v.supplierCostStore != null && <> ≈ {formatCurrency(v.supplierCostStore, cur)}</>}
-              {' · '}Shipping: {v.shippingStatus === 'quoted' && v.shippingCostStore != null
-                ? <strong>{formatCurrency(v.shippingCostStore, cur)} ({formatCurrency(v.shippingUsd, 'USD')})</strong>
-                : <span className="text-amber-600 font-bold">Unavailable</span>}
             </p>
             <p className="text-gray-600">
-              Landed: <strong>{v.landedCost != null ? formatCurrency(v.landedCost, cur) : '—'}</strong>
-              {!v.landedCostComplete && <span className="text-amber-600"> (product only)</span>}
-              {' · '}Min: {v.minProfitablePrice != null ? formatCurrency(v.minProfitablePrice, cur) : '—'}
+              Min: {v.minProfitablePrice != null ? formatCurrency(v.minProfitablePrice, cur) : '—'}
             </p>
             <div className="flex items-center gap-2">
               <input type="number" min="0" step="0.01" inputMode="decimal" value={prices[v.variantId] ?? ''}

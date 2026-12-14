@@ -43,7 +43,7 @@ describe('universal 1.58 per-variant pricing', () => {
 });
 
 describe('approved price validation (product cost only)', () => {
-  it('accepts price at or above cost', () => { expect(validateApprovedPrice(20, 8, cfg).ok).toBe(true); expect(validateApprovedPrice(8, 8, cfg).ok).toBe(true); });
+  it('accepts price at or above the 1.2x floor', () => { expect(validateApprovedPrice(20, 8, cfg).ok).toBe(true); expect(validateApprovedPrice(9.6, 8, cfg).ok).toBe(true); });
   it('rejects below cost', () => { expect(validateApprovedPrice(7, 8, cfg).ok).toBe(false); });
   it('rejects zero/negative/NaN', () => {
     expect(validateApprovedPrice(0, 8, cfg).ok).toBe(false);
