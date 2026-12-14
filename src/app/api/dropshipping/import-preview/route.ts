@@ -6,6 +6,7 @@ import { getCJAccessToken, fetchCjProductDetail, fetchCjProductSpecs, fetchCjInv
 import { normalizeCjVariants, validateStoreLocale, computeVariantMargin } from '@/lib/dropshipping/pricing';
 import { getExchangeRateSnapshot } from '@/lib/currency/exchange-rate';
 import { buildCjDescriptionHtml } from '@/lib/products/description';
+import { explainPricing } from '@/lib/dropshipping/pricing-explanation';
 
 function collectImages(value: any): string[] {
   if (!value) return [];
@@ -63,6 +64,8 @@ export async function POST(request: Request) {
     ])];
     const description = buildCjDescriptionHtml({ ...detail, ...(specs || {}), description: detail.description || specs?.description }, { productName: title, images });
 
+    const cheapestCostUsd = variants.reduce((m, v) => (v.priceUSD > 0 && v.priceUSD < m ? v.priceUSD : m), Infinity);
+    const pricingExplanation = await explainPricing({ costUsd: Number.isFinite(cheapestCostUsd) ? cheapestCostUsd : 0, fxRate: fx?.rate ?? null, currency: locale.currency });
     let symbol = locale.currency;
     try { symbol = (new Intl.NumberFormat('en', { style: 'currency', currency: locale.currency }).formatToParts(0).find((p) => p.type === 'currency')?.value) || locale.currency; } catch {}
 
@@ -72,6 +75,7 @@ export async function POST(request: Request) {
       product: { id: productId, title, sku: String(detail.sku || specs?.productSku || ''), images: images.slice(0, 8), category: String(detail.category || specs?.categoryName || '').split(/[>/]/).pop()?.trim() || 'General' },
       variants: variants.map((v) => ({ ...v, margin: computeVariantMargin(undefined, v.priceUSD, fx?.rate ?? null) })),
       fx,
+      pricingExplanation,
       warehouseOrigins: origins,
       shipping: { status: 'quoted_at_checkout', note: 'Real CJ freight is quoted for the customer\'s actual destination and quantity at checkout. No estimated shipping is shown.' },
       descriptionHtml: description.html,
