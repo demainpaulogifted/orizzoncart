@@ -5,7 +5,6 @@ import { getActiveMerchant } from '@/lib/active-merchant';
 import { getCJAccessToken, fetchCjProductDetail, fetchCjProductSpecs, fetchCjInventory } from '@/lib/dropshipping/cj/server';
 import { normalizeCjVariants, resolveVariantPricing, validateStoreLocale, computeVariantMargin } from '@/lib/dropshipping/pricing';
 import { getExchangeRateSnapshot } from '@/lib/currency/exchange-rate';
-import { quotePricingFreightUSD } from '@/lib/dropshipping/freight';
 import { loadMerchantPricingConfig, landedCostStore, validateApprovedPrice, verifyVariantSubmission } from '@/lib/dropshipping/advanced-pricing';
 import { readCachedResearch } from '@/lib/dropshipping/retail-research';
 import { buildCjDescriptionHtml } from '@/lib/products/description';
@@ -81,21 +80,14 @@ export async function POST(request: Request) {
     const origins = [...new Set([...(inventory?.origins || []), ...variants.map((v) => v.countryCode).filter(Boolean) as string[]])];
     const productProps = Array.isArray(cj.productProEnSet) ? cj.productProEnSet.filter((v: any) => typeof v === 'string' && v.trim()) : [];
 
-    let freight;
-    try {
-      freight = await quotePricingFreightUSD(token, {
-        variants: variants.map((v) => ({ vid: v.vid, sku: v.sku, weight: v.weight })),
-        destinationCountry: locale.country, origins, productProps,
-      });
-    } catch {
-      freight = { byVid: {} as Record<string, any>, unavailable: Object.fromEntries(variants.map((v) => [v.vid, 'QUOTE_FAILED'])), method: 'unavailable' as const, origins };
-    }
+    // Shipping is quoted separately at checkout; never fetched for product pricing.
+    const freight = { byVid: {} as Record<string, any>, unavailable: {} as Record<string, string>, method: 'checkout' as const, origins };
 
     // Server-side recalculation + validation of every approved price.
     const failures: Array<{ vid: string; name: string; reason: string }> = [];
     const perVariant = variants.map((v) => {
-      const shippingUsd = freight.byVid[v.vid]?.totalUSD ?? null;
-      const landed = landedCostStore(v.priceUSD, shippingUsd, fx.rate);
+      const shippingUsd = null; // shipping excluded from product price
+      const landed = landedCostStore(v.priceUSD, null, fx.rate);
       const check = validateApprovedPrice(v.sellingPrice, landed, config);
       if (!check.ok) failures.push({ vid: v.vid, name: v.variantKey || v.sku || v.vid, reason: check.reason || 'Invalid price.' });
       return {
@@ -113,7 +105,7 @@ export async function POST(request: Request) {
       }, { status: 422 });
     }
 
-    const shippingIncomplete = variants.some((v) => !freight.byVid[v.vid]);
+    const shippingIncomplete = false; // shipping no longer gates publishing
     const effectivePublish = publish && !shippingIncomplete;
     const shippingWarning = shippingIncomplete
       ? 'Shipping could not be quoted for some variants, so the product was saved as a draft. Real CJ freight is quoted at checkout; review prices before publishing.'

@@ -101,8 +101,8 @@ describe('server-side import validation', () => {
     expect(res.status).toBe(422);
     expect((await res.json()).error).toMatch(/SKU mismatch/);
   });
-  it('rejects a price below minimum margin', async () => {
-    const res = await POST(req({ ...validBody, pricing: { mode: 'per-variant', variantPrices: { V1: 6, V2: 20.99 } } }));
+  it('rejects a price below supplier cost', async () => {
+    const res = await POST(req({ ...validBody, pricing: { mode: 'per-variant', variantPrices: { V1: 4, V2: 20.99 } } }));
     expect(res.status).toBe(422);
   });
   it('ignores client-supplied costs/FX and keeps approved prices per variant', async () => {
@@ -119,13 +119,13 @@ describe('server-side import validation', () => {
     expect(audit[0].merchant_approved_selling_price).toBe(14.99);
     expect(audit[0].merchant_id).toBe('M1');
   });
-  it('forces draft when shipping cannot be quoted (never invents $5)', async () => {
+  it('publishes without a shipping quote (shipping is quoted at checkout)', async () => {
     vi.mocked(quotePricingFreightUSD).mockResolvedValueOnce({ byVid: {}, unavailable: { V1: 'NO_SHIPPING_OPTIONS', V2: 'NO_SHIPPING_OPTIONS' }, method: 'unavailable', origins: ['CN'] } as any);
     const res = await POST(req({ ...validBody, publish: true }));
     expect(res.status).toBe(200);
-    expect(inserted[0].is_active).toBe(false);
+    expect(inserted[0].is_active).toBe(true);
     const data = await res.json();
-    expect(data.pricing.shippingWarning).toBeTruthy();
+    expect(data.imported.shipping).toMatch(/checkout/);
   });
   it('blocks import when FX is unavailable (prices cannot be validated)', async () => {
     vi.mocked(getExchangeRateSnapshot).mockResolvedValueOnce(null);

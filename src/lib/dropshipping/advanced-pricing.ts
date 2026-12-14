@@ -3,6 +3,7 @@
  * No hardcoded FX. No fabricated shipping. Price endings never breach minimums.
  */
 import { round2 } from '@/lib/currency/exchange-rate';
+import { CJ_PRICE_MULTIPLIER } from '@/lib/pricing-config';
 
 export interface PricingConfig {
   targetGrossMargin: number;
@@ -14,8 +15,8 @@ export interface PricingConfig {
 }
 
 export const DEFAULT_PRICING_CONFIG: PricingConfig = {
-  targetGrossMargin: 0.45, minGrossMargin: 0.20, fixedMarkup: 0,
-  minProfitAmount: 2.00, priceEndingRule: '.99', marketPositioning: 'competitive',
+  targetGrossMargin: 0.37, minGrossMargin: 0, fixedMarkup: 0,
+  minProfitAmount: 0, priceEndingRule: 'none', marketPositioning: 'competitive',
 };
 
 export type ResearchStatus = 'ok' | 'research_unavailable' | 'no_results' | 'invalid_results' | 'error';
@@ -130,28 +131,19 @@ export function calculateVariantPricing(
   if (input.shippingUsd == null) {
     warnings.push('Shipping unavailable for this variant. Landed cost covers product cost only; real freight is quoted at checkout. Verify before publishing.');
   }
+  void research; // retail research is intelligence only; never overrides the 1.58 formula
   const supplierCostStore = round2(input.cjCostUsd * fxRate);
   const shippingCostStore = input.shippingUsd != null ? round2(input.shippingUsd * fxRate) : null;
-  const landedCost = landedCostStore(input.cjCostUsd, input.shippingUsd, fxRate);
-  const floor = minimumRequiredPrice(landedCost, cfg);
-  let priceBase = Math.max(landedCost / (1 - cfg.targetGrossMargin), floor);
-
-  const usable = research && research.confidence !== 'none' && research.avgPrice != null
-    && research.currency === currency && (research.status == null || research.status === 'ok');
-  if (usable && research!.avgPrice != null) {
-    const factor = cfg.marketPositioning === 'budget' ? 0.9 : cfg.marketPositioning === 'premium' ? 1.1 : 0.95;
-    priceBase = Math.max(floor, research!.avgPrice * factor);
-    if (research!.avgPrice * factor < floor) {
-      warnings.push('Market price is below your minimum profitable price; price raised to protect margin.');
-    }
-  }
-
-  const finalPrice = applyPriceEndingWithFloor(priceBase, cfg.priceEndingRule, floor);
-  const expectedProfit = round2(finalPrice - landedCost);
+  // Universal rule: supplier cost x 1.58 (USD) then convert. Shipping NEVER in product price.
+  const recommendedUsd = round2(input.cjCostUsd * CJ_PRICE_MULTIPLIER);
+  const floor = minimumRequiredPrice(supplierCostStore, cfg);
+  const finalPrice = round2(Math.max(recommendedUsd * fxRate, floor));
+  const expectedProfit = round2(finalPrice - supplierCostStore);
   const expectedMarginPct = finalPrice > 0 ? round2((expectedProfit / finalPrice) * 100) : 0;
 
   return {
-    ...base, supplierCostStore, shippingCostStore, landedCost,
+    ...base, supplierCostStore, shippingCostStore,
+    landedCost: landedCostStore(input.cjCostUsd, input.shippingUsd, fxRate), landedCostComplete: input.shippingUsd != null,
     minProfitablePrice: round2(floor), recommendedSellingPrice: finalPrice,
     expectedProfit, expectedMarginPct,
     warning: warnings.length ? warnings.join(' ') : undefined,
@@ -159,9 +151,9 @@ export function calculateVariantPricing(
 }
 
 /** Server-side validation of a merchant-approved price. No client override is honoured. */
-export function validateApprovedPrice(price: unknown, landedCost: number, cfg: PricingConfig):
+export function validateApprovedPrice(price: unknown, landedCost: number, _cfg: PricingConfig):
   { ok: boolean; reason?: string; marginPct?: number; profit?: number; minRequired: number } {
-  const minRequired = round2(minimumRequiredPrice(landedCost, cfg));
+  const minRequired = round2(landedCost); // product cost only; shipping excluded
   const p = Number(price);
   if (!Number.isFinite(p) || p <= 0) return { ok: false, reason: 'Price must be a positive number.', minRequired };
   if (p > 10_000_000) return { ok: false, reason: 'Price is unrealistically large.', minRequired };
