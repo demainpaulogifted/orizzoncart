@@ -129,7 +129,7 @@ export function calculateVariantPricing(
     return { ...base, status: 'fx_unavailable', warning: 'Exchange rate unavailable — a store-currency price cannot be calculated.' };
   }
   if (input.shippingUsd == null) {
-    warnings.push('Shipping unavailable for this variant. Landed cost covers product cost only; real freight is quoted at checkout. Verify before publishing.');
+    warnings.push('Delivery unavailable for this variant. Landed cost covers product cost only; real freight is quoted at checkout. Verify before publishing.');
   }
   void research; // retail research is intelligence only; never overrides the 1.58 formula
   const supplierCostStore = round2(input.cjCostUsd * fxRate);

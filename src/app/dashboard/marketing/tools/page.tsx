@@ -8,7 +8,7 @@ const storeTools = [
   { href: '/dashboard/pages', icon: '📄', grad: 'from-gray-500 to-gray-600', title: 'Pages', desc: 'About, refund policy & trust pages' },
   { href: '/dashboard/analytics', icon: '📈', grad: 'from-red-500 to-rose-600', title: 'Stats', desc: 'Visitors, sales & conversion rate' },
   { href: '/dashboard/settings/marketplace', icon: '🛍️', grad: 'from-purple-500 to-fuchsia-600', title: 'Marketplace', desc: 'List your store on the marketplace' },
-  { href: '/dashboard/settings/shipping-zones', icon: '🗺️', grad: 'from-teal-500 to-emerald-600', title: 'Shipping Zones', desc: 'State-based delivery pricing' },
+  { href: '/dashboard/settings/shipping', icon: '🗺️', grad: 'from-teal-500 to-emerald-600', title: 'Delivery Zones', desc: 'State-based delivery pricing' },
 ];
 
 const growthTools = [

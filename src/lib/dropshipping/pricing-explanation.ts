@@ -26,7 +26,7 @@ export function buildDeterministicExplanation(input: PricingExplanationInput): P
   if (grossProfitStore != null && grossProfitStore < 0) warnings.push('Selling price is below supplier cost (a loss).');
   const narrative = `Supplier cost $${recommendedUsd ? (input.costUsd).toFixed(2) : '0.00'} x ${CJ_PRICE_MULTIPLIER} = $${recommendedUsd.toFixed(2)} USD` +
     (fxOk ? `, converted at ${input.fxRate} = ${input.currency} ${recommendedStore != null ? recommendedStore.toLocaleString() : 'n/a'}` : '') +
-    `. Gross profit ${grossProfitStore != null ? input.currency + ' ' + grossProfitStore.toLocaleString() : 'n/a'} (${grossMarginPct != null ? grossMarginPct + '%' : 'n/a'}). Shipping is quoted separately by CJ at checkout and is not part of this product price.`;
+    `. Gross profit ${grossProfitStore != null ? input.currency + ' ' + grossProfitStore.toLocaleString() : 'n/a'} (${grossMarginPct != null ? grossMarginPct + '%' : 'n/a'}). Delivery is quoted separately by CJ at checkout and is not part of this product price.`;
   return { multiplier: CJ_PRICE_MULTIPLIER, costUsd: input.costUsd, recommendedUsd, recommendedStore, fxRate: input.fxRate, currency: input.currency, grossProfitStore, grossMarginPct, warnings, narrative, source: 'deterministic' };
 }
 

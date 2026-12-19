@@ -282,7 +282,7 @@ export default function SourceProductsPage() {
                 <p className="text-xs font-medium line-clamp-2">{p.title}</p>
                 <div className="text-xs text-gray-500">
                   <p>Supplier cost: ${Number(p.cost || 0).toFixed(2)} USD</p>
-                  <p>Shipping: Quote required</p>
+                  <p>Delivery: Quote required</p>
                 </div>
                 <button
                   onClick={() => importProduct(p)}

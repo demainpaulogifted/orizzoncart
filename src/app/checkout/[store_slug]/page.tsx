@@ -249,7 +249,7 @@ export default function CheckoutPage() {
         setCjQuote(data);
         setSelectedByGroup({});
       } catch {
-        if (!cancelled) setCjError("Could not load shipping options. Please try again.");
+        if (!cancelled) setCjError("Could not load delivery options. Please try again.");
       } finally {
         if (!cancelled) setCjLoading(false);
       }
@@ -336,7 +336,9 @@ export default function CheckoutPage() {
       ? matchedZone
         ? `${matchedZone.zone_name} delivery fee: ${merchantFee === 0 ? "FREE" : money(merchantFee, store.currency_code)}`
         : "Enter your state to see the delivery zone and fee"
-      : `Delivery fee: ${money(Number(shipping?.delivery_fee || 0), store.currency_code)}`;
+      : shipping?.delivery_fee == null
+        ? "Merchant has not set a delivery fee yet - contact the store"
+        : `Delivery fee: ${money(Number(shipping?.delivery_fee || 0), store.currency_code)}`;
 
   const options: DeliveryOption[] = [
     ...(shipping?.delivery
@@ -412,7 +414,7 @@ export default function CheckoutPage() {
       return;
     }
     if (method === "DELIVERY" && hasCjItems && !allParcelsSelected) {
-      setError("Please select a shipping option for every parcel before paying.");
+      setError("Please select a delivery option for every parcel before paying.");
       return;
     }
 
@@ -472,7 +474,7 @@ export default function CheckoutPage() {
             merchant_delivery_label: cjQuote?.merchant_delivery_label,
           });
           setSelectedByGroup({});
-          setError(data.error || "Shipping options changed. Please select again and confirm.");
+          setError(data.error || "Delivery options changed. Please select again and confirm.");
           setPaying(false);
           return;
         }
@@ -643,8 +645,8 @@ export default function CheckoutPage() {
 
             {method === "DELIVERY" && (cjLoading || cjError || hasCjItems) && (
               <section className="space-y-3 rounded-2xl border bg-white p-5">
-                <h2 className="font-bold text-gray-900">Supplier Shipping (CJ)</h2>
-                {cjLoading && <p className="text-sm text-gray-500">Getting live shipping options for your address…</p>}
+                <h2 className="font-bold text-gray-900">Supplier Delivery (CJ)</h2>
+                {cjLoading && <p className="text-sm text-gray-500">Getting live delivery options for your address…</p>}
                 {cjError && (
                   <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">
                     {cjError} Payment is disabled until a shipping option is available and selected.
@@ -680,7 +682,7 @@ export default function CheckoutPage() {
                   </div>
                 ))}
                 {hasCjItems && !cjLoading && !allParcelsSelected && !cjError && (
-                  <p className="text-xs font-bold text-amber-700">Select one shipping option for each parcel to continue. Nothing is pre-selected.</p>
+                  <p className="text-xs font-bold text-amber-700">Select one delivery option for each parcel to continue. Nothing is pre-selected.</p>
                 )}
                 {hasCjItems && Number(cjQuote?.merchant_delivery_fee || 0) > 0 && (
                   <p className="text-xs text-gray-500">
@@ -748,7 +750,7 @@ export default function CheckoutPage() {
                   <>
                     <div className="flex justify-between">
                       <span className="text-gray-500">
-                        Supplier shipping{cjPackages.length > 1 ? ` (${cjPackages.length} parcels)` : ""}
+                        Supplier delivery{cjPackages.length > 1 ? ` (${cjPackages.length} parcels)` : ""}
                       </span>
                       <span className="font-bold">
                         {cjError ? "Unavailable" : allParcelsSelected ? money(cjFreight, store.currency_code) : "Select options"}

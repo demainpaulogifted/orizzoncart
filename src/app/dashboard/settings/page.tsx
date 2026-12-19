@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 
 const SECTIONS = [
   { href: '/dashboard/settings/payment', icon: '💳', title: 'Payment Settings', desc: 'Payout method, own keys (0%) or OrizzonPay (5%)' },
-  { href: '/dashboard/settings/shipping', icon: '🚚', title: 'Shipping', desc: 'Delivery, pickup or neighbourhood free' },
+  { href: '/dashboard/settings/shipping', icon: '🚚', title: 'Delivery', desc: 'Delivery, pickup or neighbourhood free' },
   { href: '/dashboard/settings/verification', icon: '✅', title: 'Business Verification', desc: 'Submit your location for admin approval' },
   { href: '/dashboard/settings/theme', icon: '🎨', title: 'Store Theme', desc: 'Change your storefront look' },
   { href: '/dashboard/settings/commerce', icon: '🛒', title: 'Commerce Rules', desc: 'Cart & checkout controls' },

@@ -109,7 +109,7 @@ export async function POST(request: Request) {
     const shippingIncomplete = false; // shipping no longer gates publishing
     const effectivePublish = publish && !shippingIncomplete;
     const shippingWarning = shippingIncomplete
-      ? 'Shipping could not be quoted for some variants, so the product was saved as a draft. Real CJ freight is quoted at checkout; review prices before publishing.'
+      ? 'Delivery could not be quoted for some variants, so the product was saved as a draft. Real CJ freight is quoted at checkout; review prices before publishing.'
       : undefined;
 
     const margins = variants.map((v) => ({ vid: v.vid, ...computeVariantMargin(v.sellingPrice, v.priceUSD, fx.rate) }));
