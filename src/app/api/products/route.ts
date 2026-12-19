@@ -28,18 +28,17 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  // Load the merchant's delivery zones
+  // Load the merchant's delivery zones. Select '*' so this works whether the
+  // table stores the amount as 'fee' or 'flat_fee'; both are normalised below.
   const { data: zones, error: zonesError } = await admin
     .from('shipping_zones')
-    .select(
-      'id, zone_name, states, flat_fee, free_shipping_threshold, is_default'
-    )
+    .select('*')
     .eq('merchant_id', merchant.id)
     .order('created_at', { ascending: true });
 
   if (zonesError) {
     console.error(
-      'Could not load merchant shipping zones:',
+      'Could not load merchant delivery zones:',
       zonesError
     );
 
@@ -48,6 +47,28 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     );
   }
+
+  const normalizedZones = (zones || []).map((z: any) => {
+    const rawFee = z.flat_fee ?? z.fee ?? null;
+    const states = Array.isArray(z.states)
+      ? z.states
+      : z.state
+        ? [z.state]
+        : [];
+    const fee = rawFee == null ? null : Number(rawFee);
+    return {
+      id: z.id,
+      zone_name: z.zone_name || 'Delivery',
+      states,
+      flat_fee: fee,
+      fee,
+      free_shipping_threshold:
+        z.free_shipping_threshold == null
+          ? null
+          : Number(z.free_shipping_threshold),
+      is_default: z.is_default === true || states.length === 0,
+    };
+  });
 
   const expired =
     merchant.maintenance_expires_at &&
@@ -96,10 +117,10 @@ export async function GET(request: NextRequest) {
       local: merchant.shipping_offer_local === true,
       local_label:
         merchant.shipping_local_label ||
-        'Neighbourhood — free delivery',
+        'Neighbourhood - free delivery',
 
-      // NEW: Merchant delivery zones
-      zones: zones || [],
+      // Merchant delivery zones (normalised: fee + flat_fee always match)
+      zones: normalizedZones,
     },
   });
 }

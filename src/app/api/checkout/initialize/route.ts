@@ -4,10 +4,7 @@ import { generateOrderNumber } from '@/lib/utils';
 import { ensureOrizzonPay } from '@/lib/paystack-engine';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import { decryptMerchantSecret } from '@/lib/payments/merchant-credentials';
-import {
-  getShippingZoneForState,
-  getShippingZoneFee,
-} from '@/lib/shipping-utils';
+import { getShippingZoneForState, getShippingZoneFee, hasConfiguredZoneFee } from '@/lib/shipping-utils';
 import { resolveMerchantProvider, validateProviderSupport } from '@/lib/payments/provider-capabilities';
 import { initializeFlutterwavePayment } from '@/lib/payments/flutterwave-engine';
 import { getPayPalToken, createPayPalOrder, type PayPalEnv } from '@/lib/payments/paypal-engine';
@@ -479,7 +476,7 @@ export async function POST(request: NextRequest) {
         Array.isArray(body.supplier_shipping_selections) ? body.supplier_shipping_selections : null;
       if (!quoteId) {
         return NextResponse.json(
-          { error: 'Please choose one of the available CJ shipping options before paying.', code: 'SHIPPING_SELECTION_REQUIRED' },
+          { error: 'Please choose one of the available CJ delivery options before paying.', code: 'SHIPPING_SELECTION_REQUIRED' },
           { status: 400 }
         );
       }
@@ -503,7 +500,7 @@ export async function POST(request: NextRequest) {
         });
       } catch (quoteError: any) {
         return NextResponse.json(
-          { error: quoteError?.message || 'Verified supplier shipping is unavailable for this destination.', code: quoteError?.code || 'SUPPLIER_FREIGHT_UNAVAILABLE' },
+          { error: quoteError?.message || 'Verified supplier delivery is unavailable for this destination.', code: quoteError?.code || 'SUPPLIER_FREIGHT_UNAVAILABLE' },
           { status: 422 }
         );
       }
@@ -520,7 +517,7 @@ export async function POST(request: NextRequest) {
       }
       if (!selections || !selections.length) {
         return NextResponse.json(
-          { error: 'Please choose one shipping option for each parcel before paying.', code: 'SHIPPING_SELECTION_REQUIRED' },
+          { error: 'Please choose one delivery option for each parcel before paying.', code: 'SHIPPING_SELECTION_REQUIRED' },
           { status: 400 }
         );
       }
@@ -550,7 +547,7 @@ export async function POST(request: NextRequest) {
       };
       const freightStore = convertUsd(check.totalUSD, fxCostSnapshot);
       if (freightStore == null) {
-        return NextResponse.json({ error: 'Exchange rate unavailable - supplier shipping cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE' }, { status: 422 });
+        return NextResponse.json({ error: 'Exchange rate unavailable - supplier delivery cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE' }, { status: 422 });
       }
       supplierShippingCost = freightStore;
     }
@@ -604,6 +601,13 @@ export async function POST(request: NextRequest) {
           );
         }
 
+        if (!hasConfiguredZoneFee(selectedShippingZone)) {
+          return NextResponse.json(
+            { error: 'Merchant delivery not configured. Please contact store.' },
+            { status: 400 }
+          );
+        }
+
         finalShippingCost = getShippingZoneFee(
           selectedShippingZone,
           zoneBase
@@ -626,7 +630,7 @@ export async function POST(request: NextRequest) {
           configuredFlatFee < 0
         ) {
           return NextResponse.json(
-            { error: 'Merchant shipping not configured. Please contact store.' },
+            { error: 'Merchant delivery not configured. Please contact store.' },
             { status: 400 }
           );
         }
@@ -698,7 +702,7 @@ export async function POST(request: NextRequest) {
     // ==========================================
 
     if (finalShippingCost === null || finalShippingCost === undefined || isNaN(finalShippingCost)) {
-      return NextResponse.json({ error: 'Merchant shipping not configured. Please contact store.' }, { status: 400 });
+      return NextResponse.json({ error: 'Merchant delivery not configured. Please contact store.' }, { status: 400 });
     }
 
     const { data: order, error: orderError } =

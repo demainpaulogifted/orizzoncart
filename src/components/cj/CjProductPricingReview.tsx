@@ -76,11 +76,11 @@ export function CjProductPricingReview(props: Props) {
 
       {!fx && <p className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">Exchange rate unavailable — store-currency prices cannot be calculated. Try Recalculate shortly.</p>}
       <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg p-2">
-        Shipping is calculated by CJ during customer checkout and is not included in this product price.
+        Delivery is calculated by CJ during customer checkout and is not included in this product price.
       </p>
 
       <div className="flex items-center justify-between">
-        <p className="text-xs text-gray-600">Universal rule: supplier cost × 1.58, converted to {cur}. Shipping is quoted separately at checkout.</p>
+        <p className="text-xs text-gray-600">Universal rule: supplier cost × 1.58, converted to {cur}. Delivery is quoted separately at checkout.</p>
         <div className="flex gap-2">
           <button onClick={() => setPrices(Object.fromEntries(variants.map((v) => [v.variantId, v.recommendedSellingPrice != null ? String(v.recommendedSellingPrice) : ''])))}
             className="px-2 py-1 text-xs font-bold rounded-lg bg-gray-100">Reset</button>

@@ -4,7 +4,7 @@ import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import { quoteCjShippingPackages } from '@/lib/dropshipping/freight-packages';
 import { readCjSettings, filterPermittedOptions } from '@/lib/dropshipping/shipping-settings';
 import { toCustomerOptions } from '@/lib/dropshipping/checkout-quote';
-import { getShippingZoneForState, getShippingZoneFee } from '@/lib/shipping-utils';
+import { getShippingZoneForState, getShippingZoneFee, hasConfiguredZoneFee } from '@/lib/shipping-utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -85,17 +85,17 @@ export async function POST(request: NextRequest) {
         destination: { countryCode: merchantCountry, province: state, zip },
       });
     } catch (e: any) {
-      return NextResponse.json({ error: e?.message || 'Verified supplier shipping is unavailable for this destination.', code: e?.code || 'SUPPLIER_FREIGHT_UNAVAILABLE', has_cj_items: true, unshippable: e?.unshippable || [] }, { status: 422 });
+      return NextResponse.json({ error: e?.message || 'Verified supplier delivery is unavailable for this destination.', code: e?.code || 'SUPPLIER_FREIGHT_UNAVAILABLE', has_cj_items: true, unshippable: e?.unshippable || [] }, { status: 422 });
     }
 
     const packages: any[] = [];
     for (const p of quote.packages) {
       const opts = filterPermittedOptions(p.options, permitted);
       if (!opts.length) {
-        return NextResponse.json({ error: `No CJ shipping method is available for the parcel from ${p.origin}. Delivery is unavailable.`, code: 'NO_SHIPPING_OPTIONS', has_cj_items: true }, { status: 422 });
+        return NextResponse.json({ error: `No CJ delivery method is available for the parcel from ${p.origin}. Delivery is unavailable.`, code: 'NO_SHIPPING_OPTIONS', has_cj_items: true }, { status: 422 });
       }
       const customer = toCustomerOptions(opts, quote.fx);
-      if (!customer) return NextResponse.json({ error: 'Exchange rate unavailable - supplier shipping cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE', has_cj_items: true }, { status: 422 });
+      if (!customer) return NextResponse.json({ error: 'Exchange rate unavailable - supplier delivery cannot be priced in your store currency yet. Please try again shortly.', code: 'FX_UNAVAILABLE', has_cj_items: true }, { status: 422 });
       packages.push({
         group_key: p.group_key, origin: p.origin,
         items: p.items.map((i: any) => ({ ...i, product_name: nameById.get(String(i.product_id)) || '' })),
@@ -113,6 +113,7 @@ export async function POST(request: NextRequest) {
         else {
           const zone = getShippingZoneForState(zones, state);
           if (!zone) return NextResponse.json({ error: 'This merchant does not currently deliver to your selected state.', has_cj_items: true }, { status: 400 });
+          if (!hasConfiguredZoneFee(zone)) return NextResponse.json({ error: 'Merchant delivery not configured. Please contact store.', has_cj_items: true }, { status: 400 });
           merchantFee = getShippingZoneFee(zone, nonCjPhysicalSubtotal);
           merchantLabel = zone.zone_name || merchantLabel;
         }
@@ -120,7 +121,7 @@ export async function POST(request: NextRequest) {
         const legacyFlatFee = merchantCountry === 'NG' ? null : 0;
         const configured = merchant.shipping_flat_fee == null ? legacyFlatFee : Number(merchant.shipping_flat_fee);
         if (configured === null || !Number.isFinite(configured) || configured < 0) {
-          return NextResponse.json({ error: 'Merchant shipping not configured. Please contact store.', has_cj_items: true }, { status: 400 });
+          return NextResponse.json({ error: 'Merchant delivery not configured. Please contact store.', has_cj_items: true }, { status: 400 });
         }
         merchantFee = configured;
       }
@@ -141,6 +142,6 @@ export async function POST(request: NextRequest) {
     });
   } catch (e: any) {
     console.error('Shipping options error:', e);
-    return NextResponse.json({ error: e?.message || 'Could not quote shipping.', ...(cjIdentified ? { has_cj_items: true } : {}) }, { status: 500 });
+    return NextResponse.json({ error: e?.message || 'Could not quote delivery.', ...(cjIdentified ? { has_cj_items: true } : {}) }, { status: 500 });
   }
 }

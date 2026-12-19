@@ -141,7 +141,7 @@ export default function DropshippingOrdersPage() {
 
                 <div className="text-sm text-gray-600">
                   <p><strong>Customer:</strong> {order.customer_email} • {order.customer_phone}</p>
-                  <p><strong>Shipping to:</strong> {order.shipping_address?.address_line1}, {order.shipping_address?.city}, {order.shipping_address?.state}</p>
+                  <p><strong>Delivery address:</strong> {order.shipping_address?.address_line1}, {order.shipping_address?.city}, {order.shipping_address?.state}</p>
                   {order.supplier_shipping_method && <p><strong>CJ method:</strong> {order.supplier_shipping_method} {order.supplier_shipping_cost_usd != null && <>(${Number(order.supplier_shipping_cost_usd).toFixed(2)} USD)</>}</p>}
                   {order.supplier_order_id && <p><strong>CJ order:</strong> <span className="font-mono text-xs">{order.supplier_order_id}</span></p>}
                 </div>

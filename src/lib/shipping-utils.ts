@@ -2,7 +2,8 @@ export type ShippingZone = {
   id: string;
   zone_name: string;
   states: string[] | null;
-  flat_fee: number | string;
+  flat_fee?: number | string | null;
+  fee?: number | string | null;
   free_shipping_threshold?: number | string | null;
   is_default?: boolean;
 };
@@ -53,6 +54,15 @@ export function getShippingZoneForState(
   );
 }
 
+// True when the merchant has explicitly saved a fee for this zone.
+// Accepts both column names ('flat_fee' and legacy 'fee').
+export function hasConfiguredZoneFee(zone: ShippingZone): boolean {
+  const raw = zone.flat_fee ?? zone.fee;
+  if (raw == null) return false;
+  const fee = Number(raw);
+  return Number.isFinite(fee) && fee >= 0;
+}
+
 export function getShippingZoneFee(
   zone: ShippingZone,
   subtotal: number
@@ -66,7 +76,7 @@ export function getShippingZoneFee(
     return 0;
   }
 
-  const fee = Number(zone.flat_fee ?? 0);
+  const fee = Number(zone.flat_fee ?? zone.fee ?? 0);
 
   return Number.isFinite(fee) ? Math.max(0, fee) : 0;
 }

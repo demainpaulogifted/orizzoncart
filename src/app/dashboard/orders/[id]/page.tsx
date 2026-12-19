@@ -479,7 +479,7 @@ export default function OrderDetailPage() {
           {/* Shipping Fee */}
           <div className="flex justify-between items-center text-sm border-t pt-3">
             <span className="text-gray-500">
-              Shipping / Delivery Fee
+              Delivery Fee
             </span>
 
             <span className="font-bold">
@@ -491,7 +491,7 @@ export default function OrderDetailPage() {
           {Number(order.supplier_shipping_cost || 0) > 0 && (
             <div className="flex justify-between items-center text-sm">
               <span className="text-gray-500">
-                Supplier Shipping Cost
+                Supplier Delivery Cost
               </span>
 
               <span className="font-bold">
@@ -543,7 +543,7 @@ export default function OrderDetailPage() {
 
             <div className="flex justify-between">
               <span className="text-gray-500">
-                Shipping
+                Delivery
               </span>
 
               <span className="font-bold">

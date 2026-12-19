@@ -639,7 +639,7 @@ export default function ProductDetailClient({
                   <span className="text-xl">🚚</span>
                   <div>
                     <h3 className="font-bold text-gray-900">
-                      Shipping Information
+                      Delivery Information
                     </h3>
                     <p className="text-sm mt-1">
                       Ships within 1-2 business days. Delivery time varies by
