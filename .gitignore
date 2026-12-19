@@ -38,3 +38,8 @@ next-env.d.ts
 .idea
 .vscode
 supabase/.temp/
+
+# local delivery-fix artifacts
+.backup-delivery-fix/
+fix-delivery.ps1
+fix-delivery.ps1.bak
