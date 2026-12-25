@@ -1,4 +1,5 @@
 'use client';
+import { ListSkeleton } from '@/components/ui/Skeletons';
 
 import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
@@ -333,9 +334,7 @@ export default function BusinessAgentPage() {
         <div className="flex-1 space-y-4 p-4">
 
           {!historyLoaded && (
-            <div className="py-10 text-center text-sm text-slate-400">
-              Loading saved conversation...
-            </div>
+            <ListSkeleton rows={3} />
           )}
 
           {historyLoaded && messages.length === 0 && (

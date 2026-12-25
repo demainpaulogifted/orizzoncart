@@ -1,4 +1,5 @@
 'use client';
+import { ListSkeleton } from '@/components/ui/Skeletons';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
@@ -87,7 +88,7 @@ export default function DropshippingOrdersPage() {
         <p className="text-gray-500 text-sm mt-1">CJ supplier orders. Profit is calculated from immutable checkout cost, freight and exchange-rate snapshots.</p>
       </div>
 
-      {loading ? <div className="text-center py-12 text-gray-500">Loading...</div>
+      {loading ? <ListSkeleton />
       : orders.length === 0 ? (
         <div className="bg-white border rounded-xl p-10 text-center">
           <p className="text-gray-500">No dropshipping orders yet</p>

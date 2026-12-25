@@ -1,4 +1,5 @@
 'use client';
+import { DashboardSkeleton } from '@/components/ui/Skeletons';
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
@@ -403,16 +404,7 @@ export default function DashboardHome() {
     };
   }, []);
 
-  if (loading) {
-    return (
-      <div className="mx-auto w-full max-w-5xl p-10 text-center">
-        <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-purple-100 border-t-purple-600" />
-        <p className="mt-4 text-sm text-slate-500">
-          Preparing your business dashboard...
-        </p>
-      </div>
-    );
-  }
+  if (loading) return <DashboardSkeleton />;
 
   if (!merchant) {
     return (

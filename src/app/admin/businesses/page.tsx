@@ -1,4 +1,5 @@
 'use client';
+import { TableSkeleton } from '@/components/ui/Skeletons';
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatDate } from '@/lib/utils';
@@ -55,8 +56,7 @@ export default function AdminBusinessesPage() {
 
   const list = onlyInactive ? merchants.filter(isInactive) : merchants;
 
-  if (loading)
-    return <div className="p-10 text-center text-gray-500">Loading businesses...</div>;
+  if (loading) return <TableSkeleton />;
 
   return (
     <div className="space-y-5 min-w-0">

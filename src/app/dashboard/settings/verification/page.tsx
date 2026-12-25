@@ -1,4 +1,5 @@
 'use client';
+import { FormSkeleton } from '@/components/ui/Skeletons';
 
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -131,7 +132,7 @@ export default function VerificationPage() {
     else toast.success('Business location saved. Verification review updated.');
   };
 
-  if (loading) return <div className="p-10 text-center text-gray-500">Loading verification…</div>;
+  if (loading) return <FormSkeleton />;
   if (!merchant) return <div className="p-10 text-center font-bold text-gray-700">No store found.</div>;
 
   return (

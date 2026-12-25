@@ -1,4 +1,5 @@
 'use client';
+import { FormSkeleton } from '@/components/ui/Skeletons';
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -96,7 +97,7 @@ export default function EditBlogPostPage() {
     router.refresh();
   };
 
-  if (loading) return <div className="p-10 text-center text-gray-500">Loading...</div>;
+  if (loading) return <FormSkeleton />;
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">

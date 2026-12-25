@@ -1,4 +1,5 @@
 'use client';
+import { TableSkeleton } from '@/components/ui/Skeletons';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
@@ -31,7 +32,7 @@ export default function OrdersPage() {
     load();
   }, []);
 
-  if (loading) return <div className="p-10 text-center text-gray-500">Loading orders...</div>;
+  if (loading) return <TableSkeleton />;
 
   return (
     <div className="space-y-6">

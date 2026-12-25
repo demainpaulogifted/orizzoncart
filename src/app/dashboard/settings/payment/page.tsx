@@ -1,4 +1,5 @@
 'use client';
+import { SettingsSkeleton } from '@/components/ui/Skeletons';
 
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -115,7 +116,7 @@ export default function PaymentSettingsPage() {
     } catch (e: any) { toast.error(e.message); } finally { setSelecting(false); }
   };
 
-  if (!merchant) return <div className="p-10 text-center text-gray-500">Loading...</div>;
+  if (!merchant) return <SettingsSkeleton />;
 
   const activationCurrency = feeInfo?.currency || 'NGN';
   const activationAmount = Number(feeInfo?.final_amount ?? feeInfo?.amount ?? 0);

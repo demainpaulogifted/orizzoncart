@@ -1,4 +1,5 @@
 'use client';
+import { TableSkeleton } from '@/components/ui/Skeletons';
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
@@ -61,7 +62,7 @@ export default function StorePagesManager() {
     load();
   };
 
-  if (loading) return <div className="p-10 text-center text-gray-500">Loading...</div>;
+  if (loading) return <TableSkeleton />;
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">

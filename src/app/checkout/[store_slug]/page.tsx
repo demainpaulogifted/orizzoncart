@@ -1,4 +1,5 @@
 "use client";
+import { CheckoutSkeleton } from '@/components/ui/Skeletons';
 import { formatCurrency } from "@/lib/format-currency";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -513,9 +514,7 @@ export default function CheckoutPage() {
         )}
 
         {loading ? (
-          <div className="rounded-2xl border bg-white p-10 text-center text-gray-500">
-            Loading your cart…
-          </div>
+          <CheckoutSkeleton />
         ) : (
           <>
             <section className="space-y-3 rounded-2xl border bg-white p-5">

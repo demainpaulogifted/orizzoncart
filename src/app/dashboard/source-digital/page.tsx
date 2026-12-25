@@ -1,4 +1,5 @@
 'use client';
+import { ProductGridSkeleton } from '@/components/ui/Skeletons';
 import { formatCurrency } from "@/lib/format-currency";
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -104,7 +105,7 @@ export default function SourceDigitalPage() {
     );
   }
 
-  if (loading) return <div className="p-10 text-center text-gray-500">Loading catalog...</div>;
+  if (loading) return <ProductGridSkeleton />;
 
   return (
     <div className="space-y-4">

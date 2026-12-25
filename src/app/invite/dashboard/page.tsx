@@ -1,4 +1,5 @@
 
+import { ListSkeleton } from '@/components/ui/Skeletons';
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -110,13 +111,7 @@ export default function InviteDashboardPage() {
     toast.success('Flyer downloaded');
   }
 
-  if (loading) {
-    return (
-      <div className="p-10 text-center text-gray-500">
-        Loading your partner dashboard...
-      </div>
-    );
-  }
+  if (loading) return <ListSkeleton />;
 
   if (!data) {
     return (

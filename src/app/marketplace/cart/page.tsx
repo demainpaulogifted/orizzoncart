@@ -1,4 +1,5 @@
 "use client";
+import { CartSkeleton } from '@/components/ui/Skeletons';
 import { formatCurrency } from "@/lib/format-currency";
 
 import { useCallback, useEffect, useState } from "react";
@@ -268,10 +269,7 @@ export default function MarketplaceCartPage() {
         </div>
 
         {loading ? (
-          <div className="flex flex-col items-center justify-center py-20 text-gray-500">
-            <LoaderCircle className="mb-3 animate-spin" size={32} />
-            <p>Loading your carts...</p>
-          </div>
+          <CartSkeleton />
         ) : items.length === 0 ? (
           <div className="rounded-2xl border border-gray-100 bg-white px-5 py-16 text-center shadow-sm">
             <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gray-100">

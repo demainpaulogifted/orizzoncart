@@ -1,4 +1,5 @@
 'use client';
+import { FormSkeleton } from '@/components/ui/Skeletons';
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
@@ -248,9 +249,7 @@ export default function EditProductPage() {
     setSaving(false);
   };
 
-  if (loading) {
-    return <div className="p-10 text-center text-gray-500">Loading product...</div>;
-  }
+  if (loading) return <FormSkeleton />;
 
   return (
     <div className="max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6">

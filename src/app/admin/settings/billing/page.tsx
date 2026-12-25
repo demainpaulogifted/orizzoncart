@@ -1,4 +1,5 @@
 
+import { SettingsSkeleton } from '@/components/ui/Skeletons';
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -243,18 +244,7 @@ export default function AdminBillingSettings() {
       fee.is_enabled
   ).length;
 
-  if (loading) {
-    return (
-      <div className="max-w-4xl space-y-4">
-        <h1 className="text-2xl font-extrabold text-gray-900">
-          Billing & Pricing
-        </h1>
-        <div className="rounded-xl border bg-white p-6 text-sm text-gray-500">
-          Loading billing settings...
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <SettingsSkeleton />;
 
   return (
     <div className="max-w-4xl space-y-6 pb-10">

@@ -1,4 +1,5 @@
 'use client';
+import { SettingsSkeleton } from '@/components/ui/Skeletons';
 import { formatCurrency } from "@/lib/format-currency";
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -50,7 +51,7 @@ export default function ThemeSettingsPage() {
     }
   };
 
-  if (!merchant) return <div className="p-10 text-center text-gray-500">Loading themes...</div>;
+  if (!merchant) return <SettingsSkeleton />;
 
   return (
     <div className="space-y-6">

@@ -1,4 +1,5 @@
 'use client';
+import { FormSkeleton } from '@/components/ui/Skeletons';
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
@@ -93,7 +94,7 @@ export default function EditDigitalProductPage() {
     }
   };
 
-  if (loading) return <div className="p-10 text-center text-gray-500">Loading...</div>;
+  if (loading) return <FormSkeleton />;
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">

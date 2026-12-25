@@ -1,4 +1,5 @@
 'use client';
+import { DetailSkeleton } from '@/components/ui/Skeletons';
 import { formatCurrency, formatDate } from "@/lib/utils";
 
 import { useState, useEffect } from 'react';
@@ -100,13 +101,7 @@ export default function OrderDetailPage() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="p-10 text-center text-gray-500">
-        Loading order...
-      </div>
-    );
-  }
+  if (loading) return <DetailSkeleton />;
 
   if (!order) {
     return (

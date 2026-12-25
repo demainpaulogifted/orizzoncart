@@ -1,4 +1,5 @@
 'use client';
+import { AnalyticsSkeleton } from '@/components/ui/Skeletons';
 
 import { useState, useEffect } from 'react';
 import { formatCurrency } from '@/lib/utils';
@@ -36,13 +37,7 @@ export default function AnalyticsPage() {
     };
   }, []);
 
-  if (!data && !error) {
-    return (
-      <div className="p-10 text-center text-gray-500">
-        Loading analytics...
-      </div>
-    );
-  }
+  if (!data && !error) return <AnalyticsSkeleton />;
 
   if (error || !data) {
     return (

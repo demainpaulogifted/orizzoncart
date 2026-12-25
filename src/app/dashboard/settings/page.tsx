@@ -1,4 +1,5 @@
 'use client';
+import { SettingsSkeleton } from '@/components/ui/Skeletons';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
@@ -78,7 +79,7 @@ export default function SettingsHubPage() {
     setMerchant({ ...merchant, ...payload });
   };
 
-  if (!merchant) return <div className="p-10 text-center text-gray-500">Loading...</div>;
+  if (!merchant) return <SettingsSkeleton />;
 
   const storeUrl = `https://${merchant.store_slug}.orizzoncart.com.ng`;
 

@@ -1,4 +1,5 @@
 'use client';
+import { SettingsSkeleton } from '@/components/ui/Skeletons';
 
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -175,7 +176,7 @@ export default function ShippingSettingsPage() {
     toast.success('Delivery settings saved.');
   };
 
-  if (loading) return <div className="p-10 text-center text-gray-500">Loading delivery settings...</div>;
+  if (loading) return <SettingsSkeleton />;
   if (!merchant) return <div className="p-10 text-center font-bold text-gray-700">No store found.</div>;
 
   return (

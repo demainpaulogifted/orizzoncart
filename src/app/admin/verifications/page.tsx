@@ -1,4 +1,5 @@
 'use client';
+import { TableSkeleton } from '@/components/ui/Skeletons';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -48,7 +49,7 @@ export default function AdminVerificationsPage() {
     }
   }
 
-  if (loading) return <div className="p-10 text-center text-gray-500">Loading...</div>;
+  if (loading) return <TableSkeleton />;
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-8">

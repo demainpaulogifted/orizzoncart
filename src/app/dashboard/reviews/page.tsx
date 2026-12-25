@@ -1,4 +1,5 @@
 'use client';
+import { ListSkeleton } from '@/components/ui/Skeletons';
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -186,13 +187,7 @@ const renderStars = (rating: number) =>
 '★'.repeat(Math.max(0, Math.min(5, Math.round(rating)))) +
 '☆'.repeat(5 - Math.max(0, Math.min(5, Math.round(rating))));
 
-if (loading) {
-return (
-<div className="mx-auto max-w-5xl p-6 text-center">
-<p className="text-gray-500">Loading reviews…</p>
-</div>
-);
-}
+if (loading) return <ListSkeleton />;
 
 if (loadError && loadError.section !== 'product_reviews') {
 const sectionLabels: Record<LoadError['section'], string> = {
