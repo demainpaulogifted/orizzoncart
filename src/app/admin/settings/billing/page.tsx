@@ -1,6 +1,6 @@
+'use client';
 
 import { SettingsSkeleton } from '@/components/ui/Skeletons';
-'use client';
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
