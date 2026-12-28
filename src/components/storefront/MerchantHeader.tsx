@@ -64,7 +64,7 @@ export function MerchantHeader({
 
         <div className="flex items-center gap-2 shrink-0">
           <Link
-            href="/marketplace"
+            href="https://orizzoncart.com.ng/"
             className="hidden sm:inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[var(--color-primary)] text-[var(--color-primary)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition-colors"
           >
             🛍️ <span>Marketplace</span>

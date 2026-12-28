@@ -47,7 +47,7 @@ ${image ? `<link href="${escapeXml(image)}" rel="enclosure" />` : ''}
 <title>OrizzonCart Marketplace Products</title>
 <id>${MAIN_URL}/marketplace/</id>
 <link href="${MAIN_URL}/marketplace/atom.xml" rel="self" />
-<link href="${MAIN_URL}/marketplace" rel="alternate" />
+<link href="${MAIN_URL}/" rel="alternate" />
 <updated>${updated}</updated>
 ${entries}
 </feed>`;

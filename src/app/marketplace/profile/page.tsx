@@ -27,7 +27,7 @@ export default async function MarketplaceProfilePage() {
 
   return (
     <div className="min-h-screen bg-gray-50 p-6 pb-24 max-w-3xl mx-auto">
-      <Link href="/marketplace" className="text-purple-600 text-sm hover:underline">← Back to Marketplace</Link>
+      <Link href="/" className="text-purple-600 text-sm hover:underline">← Back to Marketplace</Link>
       
       <div className="bg-gradient-to-r from-purple-600 to-blue-600 rounded-2xl p-6 text-white mt-4 shadow-lg">
         <div className="flex items-center gap-4">
@@ -74,7 +74,7 @@ export default async function MarketplaceProfilePage() {
           const { createClient } = await import('@/lib/supabase/server');
           const sb = await createClient();
           await sb.auth.signOut();
-          redirect('/marketplace');
+          redirect('/');
         }}>
           <button type="submit" className="w-full mt-4 py-3 bg-white border border-red-200 text-red-600 font-bold rounded-xl hover:bg-red-50">
             Log Out

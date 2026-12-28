@@ -188,7 +188,7 @@ export default async function MarketplaceProductPage({
 
       <header className="sticky top-0 z-40 bg-gradient-to-r from-purple-700 to-blue-700 text-white shadow-md">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
-          <Link href="/marketplace" className="font-extrabold text-lg tracking-tight">
+          <Link href="/" className="font-extrabold text-lg tracking-tight">
             Orizzon<span className="text-yellow-300">Cart</span> Marketplace
           </Link>
           <Link href="/marketplace/categories" className="text-xs font-semibold bg-white/15 rounded-full px-3 py-1">

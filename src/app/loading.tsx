@@ -1,5 +1,5 @@
-import { PageSkeleton } from '@/components/ui/Skeletons';
+import { MarketplaceSkeleton } from '@/components/ui/Skeletons';
 
 export default function Loading() {
-  return <PageSkeleton />;
+  return <MarketplaceSkeleton />;
 }

@@ -593,7 +593,7 @@ ${info.tracking_number ? `<br/>Tracking: ${escapeHtml(info.tracking_number)}` : 
           </Link>
 
           <Link
-            href="/marketplace"
+            href="/"
             className="block text-purple-600 font-bold hover:underline text-center"
           >
             Continue Shopping

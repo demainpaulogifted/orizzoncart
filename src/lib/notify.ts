@@ -260,7 +260,7 @@ ${suggestionsHTML}
 <div style="margin-top:28px;padding:20px;background:#f5f3ff;border-radius:10px;text-align:center">
 <strong>Discover more Nigerian stores</strong>
 <p>Shop verified sellers on OrizzonCart Marketplace</p>
-<a href="${APP_URL}/marketplace" style="color:#7c3aed;font-weight:bold">
+<a href="${APP_URL}/" style="color:#7c3aed;font-weight:bold">
 Explore Marketplace
 </a>
 </div>
@@ -489,7 +489,7 @@ export async function sendPlatformNewStoreAlert(merchant: {
       const visitorPayload = JSON.stringify({
         title: 'New store on OrizzonCart!',
         body: `${storeName} has joined the marketplace. Explore the store now.`,
-        url: '/marketplace',
+        url: '/',
       });
 
       await Promise.all(visitors.map(async (visitor) => {
@@ -995,7 +995,7 @@ export async function sendExistingMerchantMarketplaceCampaign() {
           'Put your business in front of more customers',
           'Your OrizzonCart store is already part of your business journey. Take the next step by joining OrizzonCart Marketplace, where customers can discover products and businesses from different stores.',
           'Explore OrizzonCart Marketplace',
-          `${APP_URL}/marketplace`,
+          `${APP_URL}/`,
           merchant.store_name || 'your business'
         )
       );

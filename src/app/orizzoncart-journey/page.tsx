@@ -28,7 +28,7 @@ export const metadata: Metadata = {
     'verified sellers Nigeria',
     'OrizzonCart journey',
   ],
-  alternates: { canonical: 'https://orizzoncart.com.ng/orizzoncart-journey' },
+  alternates: { canonical: 'https://orizzoncart.com.ng/marketplace' },
   openGraph: {
     title: 'OrizzonCart — Create Online Store in Nigeria Free | Sell on WhatsApp & Marketplace',
     description:
@@ -138,7 +138,7 @@ export default function OrizzonCartJourneyPage() {
               Create Free Account
             </Link>
             <Link
-              href="/marketplace"
+              href="/"
               className="rounded-xl border-2 border-purple-300 bg-white px-7 py-3.5 text-base font-bold text-purple-700 transition hover:border-purple-500 hover:bg-purple-50"
             >
               View Marketplace
@@ -336,7 +336,7 @@ export default function OrizzonCartJourneyPage() {
                 <li className="flex gap-2"><span className="font-bold text-emerald-500">✓</span> Your store image &amp; profile visible to shoppers</li>
               </ul>
               <Link
-                href="/marketplace"
+                href="/"
                 className="inline-flex rounded-xl bg-purple-600 px-6 py-3 font-bold text-white shadow-md transition hover:bg-purple-700"
               >
                 Open Marketplace →
@@ -402,7 +402,7 @@ export default function OrizzonCartJourneyPage() {
               Verified Nigerian stores. Flash deals. Secure payments. Trackable delivery. Your products reach more customers while you keep your own store link and WhatsApp selling.
             </p>
             <Link
-              href="/marketplace"
+              href="/"
               className="inline-flex rounded-xl bg-white px-8 py-3.5 font-bold text-purple-700 shadow transition hover:bg-purple-50"
             >
               Explore Marketplace
@@ -428,7 +428,7 @@ export default function OrizzonCartJourneyPage() {
               Create Free Account
             </Link>
             <Link
-              href="/marketplace"
+              href="/"
               className="rounded-xl border-2 border-purple-300 bg-white px-7 py-3.5 text-base font-bold text-purple-700 transition hover:border-purple-500 hover:bg-purple-50"
             >
               View Marketplace

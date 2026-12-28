@@ -156,7 +156,7 @@ export default async function ShopPage({
       <header className="sticky top-0 z-40 bg-white border-b border-gray-200">
         <div className="max-w-3xl mx-auto px-4 py-3 space-y-2">
           <div className="flex items-center gap-2">
-            <Link href="/marketplace" className="text-sm font-bold text-gray-500 hover:text-purple-700">
+            <Link href="/" className="text-sm font-bold text-gray-500 hover:text-purple-700">
               ← Home
             </Link>
             <h1 className="text-sm font-extrabold text-gray-900 truncate flex-1 text-right">

@@ -67,7 +67,7 @@ export default async function FlashDealsPage() {
     <div className="min-h-screen bg-gray-50 pb-24">
       <header className="bg-gradient-to-r from-orange-500 via-red-500 to-pink-600 text-white">
         <div className="max-w-3xl mx-auto px-4 py-5">
-          <Link href="/marketplace" className="text-sm font-bold text-white/90">
+          <Link href="/" className="text-sm font-bold text-white/90">
             ← Back to Marketplace
           </Link>
           <h1 className="mt-4 text-2xl font-black">⚡ Flash Deals</h1>
@@ -88,7 +88,7 @@ export default async function FlashDealsPage() {
             <p className="mt-2 text-sm text-gray-500">
               Check back when stores publish their next discounts.
             </p>
-            <Link href="/marketplace" className="inline-block mt-5 rounded-full bg-purple-600 px-5 py-2 text-sm font-bold text-white">
+            <Link href="/" className="inline-block mt-5 rounded-full bg-purple-600 px-5 py-2 text-sm font-bold text-white">
               Continue shopping
             </Link>
           </div>

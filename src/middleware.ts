@@ -20,7 +20,7 @@ export function middleware(req: NextRequest) {
   const host = (req.headers.get('host') || '').toLowerCase();
   const { pathname } = req.nextUrl;
 
-  // Canonical Marketplace address: orizzoncart.com.ng/marketplace.
+  // Canonical Marketplace address: orizzoncart.com.ng/ (Marketplace home).
   const hostname = host.split(':')[0];
 
   // Redirect the legacy Marketplace subdomain to the main-domain path.
@@ -29,8 +29,8 @@ export function middleware(req: NextRequest) {
     url.protocol = 'https:';
     url.hostname = 'orizzoncart.com.ng';
 
-    if (pathname === '/' || pathname === '') {
-      url.pathname = '/marketplace';
+    if (pathname === '/' || pathname === '' || pathname === '/marketplace') {
+      url.pathname = '/';
     } else if (pathname === '/robots.txt' || pathname === '/sitemap.xml') {
       url.pathname = pathname;
     } else if (pathname === '/sitemap.txt') {
@@ -87,7 +87,16 @@ export function middleware(req: NextRequest) {
     }
   }
 
-  const isMarketplacePath = pathname === '/marketplace' || pathname.startsWith('/marketplace/') || isMarketplaceHost;
+  const isMainHost =
+    hostname === 'orizzoncart.com.ng' ||
+    hostname === 'www.orizzoncart.com.ng' ||
+    (!hostname.endsWith('.orizzoncart.com.ng') && !isMarketplaceHost);
+
+  // Marketplace home lives at '/'; '/marketplace' is now the seller landing page.
+  const isMarketplacePath =
+    (isMainHost && pathname === '/') ||
+    pathname.startsWith('/marketplace/') ||
+    isMarketplaceHost;
 
   requestHeaders.set(
     'x-app-manifest',
@@ -98,8 +107,7 @@ export function middleware(req: NextRequest) {
     const url = req.nextUrl.clone();
 
     if (pathname === '/' || pathname === '') {
-      url.pathname = '/marketplace';
-      return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+      return NextResponse.next({ request: { headers: requestHeaders } });
     }
 
     if (pathname.startsWith('/merchantprofile/')) {

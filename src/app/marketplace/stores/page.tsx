@@ -58,7 +58,7 @@ export default async function ActiveStoresPage() {
       <header className="sticky top-0 z-20 border-b border-gray-200 bg-white">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-4">
           <Link
-            href="/marketplace"
+            href="/"
             className="-ml-2 rounded-full p-2 text-gray-600 hover:bg-gray-100 text-sm font-bold"
           >
             ← Back

@@ -71,8 +71,21 @@ export function MarketplaceAppExperience() {
     checkInstalled();
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/marketplace' })
+      navigator.serviceWorker.register('/sw.js', { scope: '/' })
         .catch((error) => console.error('Marketplace service worker:', error));
+
+      // Retire the legacy /marketplace-scoped worker from older installs.
+      navigator.serviceWorker.getRegistrations()
+        .then((regs) => {
+          for (const reg of regs) {
+            try {
+              if (new URL(reg.scope).pathname === '/marketplace') {
+                void reg.unregister();
+              }
+            } catch {}
+          }
+        })
+        .catch(() => {});
     }
 
     if (window.__ORIZZON_MARKETPLACE_INSTALL_PROMPT__) {

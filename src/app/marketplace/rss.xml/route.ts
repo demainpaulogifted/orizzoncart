@@ -49,7 +49,7 @@ ${pubDate}
 <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
 <channel>
 <title>OrizzonCart Marketplace Products</title>
-<link>${MAIN_URL}/marketplace</link>
+<link>${MAIN_URL}/</link>
 <description>Products from eligible, verified OrizzonCart Marketplace stores.</description>
 <language>en-ng</language>
 <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>

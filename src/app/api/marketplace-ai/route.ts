@@ -170,7 +170,7 @@ export async function POST(request: Request) {
       products,
       stores,
       availableNavigation: [
-        'Home: /marketplace',
+        'Home: /',
         'Shop and categories: /marketplace/categories',
         'Publish: use the Publish button in the bottom navigation',
         'Merchant: use the Merchant button in the bottom navigation',

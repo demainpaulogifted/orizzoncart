@@ -316,7 +316,7 @@ export default function InviteJoinPage() {
       <nav className="sticky top-0 z-30 border-b border-purple-100 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <Link
-            href="/marketplace"
+            href="/"
             className="inline-flex items-center gap-2 rounded-full border border-purple-100 px-3 py-2 text-sm font-bold text-purple-800 transition hover:bg-purple-50"
           >
             <span>←</span>
@@ -328,7 +328,7 @@ export default function InviteJoinPage() {
           </span>
 
           <Link
-            href="/marketplace"
+            href="/"
             className="rounded-full bg-purple-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-purple-800 sm:text-sm"
           >
             Explore Marketplace
@@ -377,7 +377,7 @@ export default function InviteJoinPage() {
             </div>
 
             <Link
-              href="/marketplace"
+              href="/"
               className="mt-8 inline-flex rounded-xl border-2 border-purple-700 px-6 py-3 font-bold text-purple-800 transition hover:bg-purple-700 hover:text-white"
             >
               ← Return to Marketplace
@@ -711,7 +711,7 @@ export default function InviteJoinPage() {
               </a>
 
               <Link
-                href="/marketplace"
+                href="/"
                 className="rounded-xl border border-white/30 bg-white/10 px-7 py-4 text-center font-bold text-white transition hover:bg-white/20"
               >
                 Explore Marketplace
@@ -802,7 +802,7 @@ export default function InviteJoinPage() {
             </ul>
 
             <Link
-              href="/marketplace"
+              href="/"
               className="mt-7 inline-flex font-bold text-amber-800 hover:underline"
             >
               Visit OrizzonCart Marketplace →
@@ -1012,7 +1012,7 @@ export default function InviteJoinPage() {
           </a>
 
           <Link
-            href="/marketplace"
+            href="/"
             className="rounded-xl border-2 border-purple-200 px-7 py-4 font-bold text-purple-800 transition hover:bg-purple-50"
           >
             Explore Marketplace
@@ -1029,7 +1029,7 @@ export default function InviteJoinPage() {
         </p>
 
         <Link
-          href="/marketplace"
+          href="/"
           className="mt-4 inline-block text-sm font-bold text-purple-700 hover:underline"
         >
           Visit Marketplace

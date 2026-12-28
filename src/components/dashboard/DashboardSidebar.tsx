@@ -81,7 +81,7 @@ export function DashboardSidebar({
 
   function openMarketplaceInstall() {
     if (isStandalone) {
-      window.open('/marketplace?install=1', '_blank');
+      window.open('/?install=1', '_blank');
       return;
     }
     setInstallSheet('marketplace');
@@ -110,7 +110,7 @@ export function DashboardSidebar({
   }
 
   const external = [
-    { href: '/marketplace', icon: '🏪', label: 'Marketplace' },
+    { href: '/', icon: '🏪', label: 'Marketplace' },
     {
       href: merchant?.store_slug
         ? `/store/${merchant.store_slug}`
@@ -266,7 +266,7 @@ export function DashboardSidebar({
 
               {installSheet === 'marketplace' && (
                 <Link
-                  href="/marketplace?install=1"
+                  href="/?install=1"
                   onClick={() => setInstallSheet(null)}
                   className="block w-full rounded-xl bg-blue-600 py-3 text-center text-sm font-extrabold text-white hover:bg-blue-700"
                 >

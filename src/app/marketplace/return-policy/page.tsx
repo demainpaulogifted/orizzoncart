@@ -220,7 +220,7 @@ export default function ReturnPolicyPage() {
       <header className="bg-gradient-to-r from-purple-700 to-blue-700 text-white">
         <div className="mx-auto max-w-3xl px-4 py-8">
           <Link
-            href="/marketplace"
+            href="/"
             className="text-sm text-purple-100 hover:text-white hover:underline"
           >
             ← Back to OrizzonCart Marketplace

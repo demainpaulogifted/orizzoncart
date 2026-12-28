@@ -58,7 +58,7 @@ function formatNaira(value: number) {
 }
 
 function getStoreUrl(slug: string) {
-  if (!slug) return "/marketplace";
+  if (!slug) return "/";
 
   return `https://${slug}.orizzoncart.com.ng`;
 }
@@ -211,7 +211,7 @@ export default function MarketplaceCartPage() {
       <header className="sticky top-0 z-20 border-b border-gray-200 bg-white">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-4">
           <Link
-            href="/marketplace"
+            href="/"
             className="-ml-2 rounded-full p-2 text-gray-600 hover:bg-gray-100"
             aria-label="Back to marketplace"
           >
@@ -285,7 +285,7 @@ export default function MarketplaceCartPage() {
             </p>
 
             <Link
-              href="/marketplace"
+              href="/"
               className="inline-flex items-center justify-center rounded-full bg-purple-600 px-6 py-3 font-semibold text-white transition hover:bg-purple-700"
             >
               Start Shopping
@@ -462,7 +462,7 @@ export default function MarketplaceCartPage() {
             </div>
 
             <Link
-              href="/marketplace"
+              href="/"
               className="flex w-full items-center justify-center rounded-xl border border-purple-200 bg-white px-5 py-3 text-sm font-semibold text-purple-700"
             >
               Continue Shopping

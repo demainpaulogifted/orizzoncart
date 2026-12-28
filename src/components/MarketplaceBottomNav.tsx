@@ -28,7 +28,7 @@ export async function MarketplaceBottomNav({ active }: { active?: string }) {
   return (
     <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 z-50 pb-[env(safe-area-inset-bottom)]">
       <div className="max-w-3xl mx-auto grid grid-cols-5 h-16">
-        <Link href="/marketplace" className={item('home')}>
+        <Link href="/" className={item('home')}>
           <span className="text-lg leading-none">🏠</span>
           Home
         </Link>

@@ -55,7 +55,7 @@ export default function PlatformPage() {
                 Blog
               </Link>
               <Link
-                href="/marketplace"
+                href="/"
                 className="hidden sm:block text-sm font-semibold text-purple-600 hover:text-purple-800 px-3 py-2 transition-colors"
               >
                 🛍️ OrizzonCart Marketplace
@@ -115,7 +115,7 @@ export default function PlatformPage() {
             </p>
             <p className="mt-3 text-sm font-semibold text-purple-700">
               Looking to shop?{' '}
-              <Link href="/marketplace" className="underline font-extrabold">
+              <Link href="/" className="underline font-extrabold">
                 OrizzonCart Marketplace
               </Link>{' '}
               — verified Nigerian stores in one app.

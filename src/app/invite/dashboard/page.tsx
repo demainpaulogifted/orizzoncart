@@ -135,7 +135,7 @@ export default function InviteDashboardPage() {
     <div className="min-h-screen bg-gray-50 px-4 py-8 pb-24">
       <div className="mx-auto max-w-lg space-y-4">
         <Link
-          href="/marketplace"
+          href="/"
           className="text-sm font-bold text-purple-600"
         >
           ← Marketplace

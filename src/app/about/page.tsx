@@ -175,7 +175,7 @@ export default function AboutPage() {
               Create Your Free Store
             </Link>
             <Link
-              href="/marketplace"
+              href="/"
               className="inline-flex items-center justify-center px-8 py-4 rounded-xl border-2 border-gray-200 text-gray-800 font-semibold text-lg hover:border-violet-300 hover:bg-violet-50 transition"
             >
               Explore Marketplace

@@ -1,14 +1,14 @@
-const CACHE = 'orizzoncart-marketplace-v5';
+const CACHE = 'orizzoncart-marketplace-v6';
 const CACHE_PREFIX = 'orizzoncart-marketplace-';
 
 // The same script is also registered at "/" for admin push notifications.
-// Only the /marketplace registration handles Marketplace page requests.
+// Only the root registration handles Marketplace page requests.
 const registrationPath =
   new URL(self.registration.scope).pathname.replace(/\/+$/, '') || '/';
-const isMarketplaceWorker = registrationPath === '/marketplace';
+const isMarketplaceWorker = registrationPath === '/';
 
 const SHELL = [
-  '/marketplace',
+  '/',
   '/manifest-marketplace.json',
   '/icon-192.png',
   '/icon-512.png',
@@ -16,7 +16,7 @@ const SHELL = [
 ];
 
 function isMarketplacePath(pathname) {
-  return pathname === '/marketplace' || pathname.startsWith('/marketplace/');
+  return pathname === '/' || pathname.startsWith('/marketplace/');
 }
 
 self.addEventListener('install', (event) => {
@@ -66,7 +66,7 @@ self.addEventListener('fetch', (event) => {
       } catch {
         return (
           await caches.match(event.request) ||
-          await caches.match('/marketplace') ||
+          await caches.match('/') ||
           Response.error()
         );
       }
@@ -101,7 +101,7 @@ self.addEventListener('push', (event) => {
       body: data.body || '',
       icon: '/icon-192.png',
       badge: '/icon-192.png',
-      data: { url: data.url || '/marketplace' },
+      data: { url: data.url || '/' },
     })
   );
 });
@@ -109,7 +109,7 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url =
-    (event.notification.data && event.notification.data.url) || '/marketplace';
+    (event.notification.data && event.notification.data.url) || '/';
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {

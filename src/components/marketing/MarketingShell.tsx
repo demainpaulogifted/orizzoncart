@@ -17,7 +17,7 @@ export function MarketingShell({
           </Link>
           <nav className="flex items-center gap-1 sm:gap-2">
             <Link
-              href="/marketplace"
+              href="/"
               className="text-sm font-semibold text-purple-600 hover:text-purple-800 px-3 py-2"
             >
               🛍️ OrizzonCart Marketplace
