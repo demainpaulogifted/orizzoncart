@@ -45,7 +45,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Codex is not signed in. Run: codex login (or: 
 $execHelp = (& $exe @pre exec --help | Out-String)
 $searchFlag = @(); if ($execHelp -match '--search') { $searchFlag = @('--search') }
 $ErrorActionPreference = 'Continue'
-'Reply with exactly READY. Do not run commands or change anything.' | & $exe @pre exec --sandbox read-only -
+$smokeOut = ('Reply with exactly READY. Do not run commands or change anything.' | & $exe @pre exec -c approval_policy=never -c sandbox_mode=workspace-write - 2>&1 | Out-String)
+Write-Host $smokeOut
+if ($smokeOut -notmatch 'sandbox:\s*workspace-write' -or $smokeOut -notmatch 'approval:\s*never') { throw 'Codex sandbox not active. ONE-TIME FIX: run codex, type /setup-default-sandbox, follow the admin prompt, type /quit, then re-run this script.' }
 $smoke = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($smoke -ne 0) { throw 'Codex smoke test failed. On Windows, run codex interactively once and use /setup-default-sandbox (or run this in WSL), then re-run.' }
@@ -101,7 +103,7 @@ $log1 = Join-Path $env:TEMP 'oc-adsense-editorial.log'
 $log2 = Join-Path $env:TEMP 'oc-adsense-marketplace.log'
 Write-Host 'RUN 1/2: editorial content (this takes a while)...' -ForegroundColor Yellow
 $ErrorActionPreference = 'Continue'
-$task1 | & $exe @pre exec -a never --sandbox workspace-write @searchFlag - | Tee-Object -FilePath $log1
+$task1 | & $exe @pre exec -c approval_policy=never -c sandbox_mode=workspace-write @searchFlag - | Tee-Object -FilePath $log1
 $code1 = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($code1 -ne 0) { throw "Codex run 1 failed. Log: $log1. Changes left uncommitted; discard with: git reset --hard HEAD; git clean -fd" }
@@ -110,7 +112,7 @@ Invoke-Gates
 Assert-Guards
 Write-Host 'RUN 2/2: marketplace quality + AdSense safety + SEO...' -ForegroundColor Yellow
 $ErrorActionPreference = 'Continue'
-$task2 | & $exe @pre exec -a never --sandbox workspace-write @searchFlag - | Tee-Object -FilePath $log2
+$task2 | & $exe @pre exec -c approval_policy=never -c sandbox_mode=workspace-write @searchFlag - | Tee-Object -FilePath $log2
 $code2 = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($code2 -ne 0) { throw "Codex run 2 failed. Log: $log2. Changes left uncommitted; discard with: git reset --hard HEAD; git clean -fd" }
@@ -134,4 +136,5 @@ Write-Host 'When satisfied, publish with:' -ForegroundColor Green
 Write-Host '  git add -A; git commit -m "Improve AdSense readiness, editorial content, marketplace quality and SEO"; git push origin main'
 Write-Host 'To discard everything instead: git reset --hard HEAD; git clean -fd'
 Write-Host 'Reminder: deployment is not AdSense approval - request review in the AdSense dashboard after deploy.' -ForegroundColor Yellow
+
 
