@@ -10,8 +10,6 @@ import ConfirmWithSeller from '@/components/storefront/ConfirmWithSeller';
 import ReviewList from '@/components/reviews/ReviewList';
 import ReviewForm from '@/components/reviews/ReviewForm';
 import { addSharedCartItem } from '@/lib/marketplace-cart-client';
-import { insertShuffledFeedAds } from '@/lib/adsense-feed';
-import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 import { formatCurrency } from '@/lib/format-currency';
 import ProductDescription from '@/components/products/ProductDescription';
 
@@ -413,11 +411,11 @@ export default function ProductDetailClient({
                   <span className="px-3 py-1 bg-amber-100 text-amber-700 text-sm font-bold rounded-full">
                     Only {currentStock} left!
                   </span>
-                ) : (
+                ) : isTrackable ? (
                   <span className="px-3 py-1 bg-green-100 text-green-700 text-sm font-bold rounded-full">
                     In Stock
                   </span>
-                )}
+                ) : null}
               </div>
 
               <div className="flex items-center gap-2 text-sm text-gray-600">
@@ -539,28 +537,6 @@ export default function ProductDetailClient({
 
             <ConfirmWithSeller product={product} merchant={merchant} />
 
-            <div className="grid grid-cols-3 gap-4 pt-6 border-t">
-              <div className="text-center p-3 bg-white rounded-xl border">
-                <div className="text-2xl mb-1">🔒</div>
-                <div className="text-xs font-bold text-gray-700">
-                  Secure Payment
-                </div>
-              </div>
-
-              <div className="text-center p-3 bg-white rounded-xl border">
-                <div className="text-2xl mb-1">🚚</div>
-                <div className="text-xs font-bold text-gray-700">
-                  Fast Delivery
-                </div>
-              </div>
-
-              <div className="text-center p-3 bg-white rounded-xl border">
-                <div className="text-2xl mb-1">💬</div>
-                <div className="text-xs font-bold text-gray-700">
-                  24/7 Support
-                </div>
-              </div>
-            </div>
           </div>
         </div>
 
@@ -635,30 +611,7 @@ export default function ProductDetailClient({
 
             {selectedTab === 'shipping' && (
               <div className="space-y-4 text-gray-700">
-                <div className="flex items-start gap-3">
-                  <span className="text-xl">🚚</span>
-                  <div>
-                    <h3 className="font-bold text-gray-900">
-                      Delivery Information
-                    </h3>
-                    <p className="text-sm mt-1">
-                      Ships within 1-2 business days. Delivery time varies by
-                      location.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <span className="text-xl">↩️</span>
-                  <div>
-                    <h3 className="font-bold text-gray-900">
-                      Returns & Exchanges
-                    </h3>
-                    <p className="text-sm mt-1">
-                      30-day return policy. Items must be in original condition.
-                    </p>
-                  </div>
-                </div>
+                <p className="text-sm">Contact the seller for delivery, returns, and exchange details for this product.</p>
               </div>
             )}
           </div>
@@ -671,28 +624,13 @@ export default function ProductDetailClient({
             </h2>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">
-              {insertShuffledFeedAds(
-                relatedProducts,
-                'merchant-you-might-also-like:' +
-                  storeSlug +
-                  ':' +
-                  productId +
-                  ':' +
-                  new Date().toISOString().slice(0, 10)
-              ).map((entry) =>
-                entry.type === 'ad' ? (
-                  <AdSenseFeedCard
-                    key={entry.key}
-                    className="min-h-[220px]"
-                  />
-                ) : (
+              {relatedProducts.map((relatedProduct: any) => (
                   <ProductCard
-                    key={entry.key}
-                    product={{ ...entry.product, store_slug: storeSlug }}
+                    key={relatedProduct.id}
+                    product={{ ...relatedProduct, store_slug: storeSlug }}
                     isShowcaseMode={isShowcaseMode}
                   />
-                )
-              )}
+              ))}
             </div>
           </div>
         )}

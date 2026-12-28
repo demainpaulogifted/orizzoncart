@@ -10,8 +10,6 @@ import { MarketplacePurchasePanel } from '@/components/marketplace/MarketplacePu
 import { ProductImageGallery } from '@/components/marketplace/ProductImageGallery';
 import ProductDescription from '@/components/products/ProductDescription';
 import { resolveProductDescription } from '@/lib/products/description';
-import { insertShuffledFeedAds } from '@/lib/adsense-feed';
-import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,12 +52,11 @@ export async function generateMetadata({
   params,
 }: ProductMetadataProps): Promise<Metadata> {
   const { slug } = await params;
-  const countryCode = await getMarketplaceCountryCode();
   const admin = createAdminClient();
 
   const { data: product } = await admin
     .from('products')
-    .select('name, slug, description, images, merchant_id, is_active, is_digital')
+    .select('name, slug, description, description_html, images, merchant_id, is_active, is_digital')
     .eq('slug', slug)
     .eq('is_active', true)
     .eq('is_digital', false)
@@ -74,7 +71,7 @@ export async function generateMetadata({
 
   const { data: merchant } = await admin
     .from('merchants')
-    .select('is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type')
+    .select('store_name, is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type')
     .eq('id', product.merchant_id)
     .maybeSingle();
 
@@ -90,8 +87,9 @@ export async function generateMetadata({
   const pageUrl =
     `${MAIN_URL}/marketplace/p/${encodeURIComponent(product.slug || slug)}`;
 
+  const resolved = resolveProductDescription(product);
   const description = String(
-    product.description || `Shop ${product.name} on OrizzonCart Marketplace.`
+    resolved.text || `Shop ${product.name} on OrizzonCart Marketplace.`
   )
     .replace(/\s+/g, ' ')
     .trim()
@@ -100,12 +98,12 @@ export async function generateMetadata({
   const imageUrls = getProductImageUrls(product.images);
 
   return {
-    title: `${product.name} | OrizzonCart Marketplace`,
+    title: `${product.name} from ${merchant?.store_name || 'a verified store'} | OrizzonCart`,
     description,
     alternates: { canonical: pageUrl },
     robots: { index: indexable, follow: true },
     openGraph: {
-      title: `${product.name} | OrizzonCart Marketplace`,
+      title: `${product.name} from ${merchant?.store_name || 'a verified store'} | OrizzonCart`,
       description,
       url: pageUrl,
       siteName: 'OrizzonCart Marketplace',
@@ -121,7 +119,7 @@ export async function generateMetadata({
     },
     twitter: {
       card: 'summary_large_image',
-      title: `${product.name} | OrizzonCart Marketplace`,
+      title: `${product.name} from ${merchant?.store_name || 'a verified store'} | OrizzonCart`,
       description,
       images: imageUrls.length ? imageUrls.slice(0, 4) : undefined,
     },
@@ -182,8 +180,44 @@ export default async function MarketplaceProductPage({
     .order('created_at', { ascending: false })
     .limit(24);
 
+  const pageUrl = `${MAIN_URL}/marketplace/p/${encodeURIComponent(product.slug || slug)}`;
+  const schemaImages = getProductImageUrls(product.images);
+  const schemaPrice = Number(product.price);
+  const offer = Number.isFinite(schemaPrice) && product.currency_code
+    ? {
+        '@type': 'Offer',
+        url: pageUrl,
+        price: schemaPrice,
+        priceCurrency: product.currency_code,
+        seller: {
+          '@type': 'Organization',
+          name: merchant.store_name,
+          url: `${MAIN_URL}/marketplace/store/${encodeURIComponent(merchant.store_slug)}`,
+        },
+      }
+    : undefined;
+  const productSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    ...(desc.text ? { description: desc.text.slice(0, 5000) } : {}),
+    ...(schemaImages.length ? { image: schemaImages } : {}),
+    url: pageUrl,
+    ...(offer ? { offers: offer } : {}),
+  };
+  const breadcrumbSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Marketplace', item: MAIN_URL },
+      { '@type': 'ListItem', position: 2, name: merchant.store_name, item: `${MAIN_URL}/marketplace/store/${encodeURIComponent(merchant.store_slug)}` },
+      { '@type': 'ListItem', position: 3, name: product.name, item: pageUrl },
+    ],
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 pb-24">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify([productSchema, breadcrumbSchema]).replace(/</g, '\\u003c') }} />
       <TrackProductView productId={product.id} source="marketplace" />
 
       <header className="sticky top-0 z-40 bg-gradient-to-r from-purple-700 to-blue-700 text-white shadow-md">
@@ -234,14 +268,7 @@ export default async function MarketplaceProductPage({
         <section>
           <h2 className="font-extrabold text-lg mb-3">More to explore</h2>
           <div className="grid grid-cols-2 gap-3">
-            {insertShuffledFeedAds(
-              more || [],
-              'more-to-explore:' + slug + ':' + new Date().toISOString().slice(0, 10)
-            ).map((entry: any) => {
-              if (entry.type === 'ad') {
-                return <AdSenseFeedCard key={entry.key} className="min-h-[220px]" />;
-              }
-              const p: any = entry.product;
+            {(more || []).map((p: any) => {
               const pimg = p.images && p.images[0] ? (p.images[0].url || p.images[0]) : null;
               const storeName = p.merchants?.store_name || 'Store';
               return (

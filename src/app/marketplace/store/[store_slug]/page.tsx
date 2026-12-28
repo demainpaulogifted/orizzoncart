@@ -7,8 +7,6 @@ import { createClient as createAdminClient } from '@/lib/supabase/admin';
 import { MarketplaceBottomNav } from '@/components/marketplace/MarketplaceBottomNav';
 import { TrackStoreView } from '@/components/marketplace/TrackStoreView';
 import { StoreReviews, Stars } from '@/components/reviews/StoreReviews';
-import { insertShuffledFeedAds } from '@/lib/adsense-feed';
-import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,22 +20,36 @@ export async function generateMetadata({
   params,
 }: StoreMetadataProps): Promise<Metadata> {
   const { store_slug } = await params;
+  const countryCode = await getMarketplaceCountryCode();
   const admin = createAdminClient();
 
   const { data: merchant } = await admin
     .from('merchants')
-    .select('store_name, store_slug, business_about, logo_url, is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type')
+    .select('id, store_name, store_slug, business_about, logo_url, country_code, is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type')
     .eq('store_slug', store_slug)
     .maybeSingle();
 
-  const indexable = Boolean(
+  const eligible = Boolean(
     merchant &&
     merchant.is_active &&
     merchant.merchant_type === 'physical' &&
     merchant.is_verified &&
     merchant.is_on_marketplace &&
-    merchant.payment_receiving_status === 'ACTIVE'
+    merchant.payment_receiving_status === 'ACTIVE' &&
+    merchant.country_code === countryCode
   );
+
+  let hasProducts = false;
+  if (eligible && merchant) {
+    const { data } = await admin
+      .from('products')
+      .select('id')
+      .eq('merchant_id', merchant.id)
+      .eq('is_active', true)
+      .eq('is_digital', false)
+      .limit(1);
+    hasProducts = Boolean(data?.length);
+  }
 
   const title = merchant?.store_name
     ? `${merchant.store_name} | OrizzonCart Marketplace`
@@ -58,7 +70,7 @@ export async function generateMetadata({
     title,
     description,
     alternates: { canonical: pageUrl },
-    robots: { index: indexable, follow: true },
+    robots: { index: eligible && hasProducts, follow: true },
     openGraph: {
       title,
       description,
@@ -106,6 +118,8 @@ const eligible =
   m.payment_receiving_status === 'ACTIVE' &&
   m.is_on_marketplace;
 
+if (!eligible || !m.store_slug) notFound();
+
 const { data: reviewRows } = await admin
 .from('store_reviews')
 .select('rating')
@@ -131,6 +145,8 @@ const { data } = await admin
 .limit(24);
 products = data || [];
 }
+
+if (products.length === 0) notFound();
 
 const locs = Array.isArray(m.business_locations) ? m.business_locations : [];
 
@@ -254,19 +270,11 @@ return (
         </h2>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {insertShuffledFeedAds(
-            products,
-            'marketplace-store:' + store_slug + ':' + new Date().toISOString().slice(0, 10)
-          ).map((entry: any) => {
-            if (entry.type === 'ad') {
-              return <AdSenseFeedCard key={entry.key} className="min-h-[220px]" />;
-            }
-
-            const p: any = entry.product;
+          {products.map((p: any) => {
 
             return (
               <Link
-                key={entry.key}
+                key={p.id}
                 href={`/marketplace/p/${encodeURIComponent(p.slug)}`}
                 className="bg-white rounded-2xl overflow-hidden border border-gray-200 shadow-sm"
               >

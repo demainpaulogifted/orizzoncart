@@ -63,6 +63,22 @@ const articles = [
       'https://images.unsplash.com/photo-1611605698335-8b1569810432?auto=format&fit=crop&w=1000&q=85',
     read: '15 min read',
   },
+  {
+    slug: 'nigerian-online-payments-reconciliation',
+    category: 'PAYMENTS & OPERATIONS',
+    title: 'Online Payments and Order Reconciliation for Nigerian Sellers',
+    description: 'Compare payment methods, verify settlement and match transactions to customer orders.',
+    image: 'https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=1000&q=85',
+    read: '8 min read',
+  },
+  {
+    slug: 'product-photography-descriptions-nigeria',
+    category: 'PRODUCT LISTINGS',
+    title: 'Product Photos and Descriptions That Help Nigerian Customers Decide',
+    description: 'A practical checklist for honest product photos, useful descriptions and clearer online listings.',
+    image: 'https://images.unsplash.com/photo-1556740738-b6a63e27c4df?auto=format&fit=crop&w=1000&q=85',
+    read: '7 min read',
+  },
 ];
 
 const collectionSchema = {

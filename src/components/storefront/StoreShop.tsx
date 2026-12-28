@@ -2,7 +2,7 @@
 
 
 
-import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';import { insertShuffledFeedAds } from '@/lib/adsense-feed';import { useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import ProductCard from './ProductCard';
 
 // ⚠️ REPLACE THIS WITH YOUR ACTUAL MONETAG IN-PAGE ZONE ID
@@ -29,8 +29,6 @@ export function StoreShop({ products, merchant, isShowcaseMode = false }: StoreS
     const matchesSearch = !search || p.name?.toLowerCase().includes(search.toLowerCase());
     return matchesCategory && matchesSearch;
   });
-
-  // Show an in-content ad after every 4th product
 
   return (
     <div className="space-y-6">
@@ -65,23 +63,16 @@ export function StoreShop({ products, merchant, isShowcaseMode = false }: StoreS
         )}
       </div>
 
-      {/* Product Grid with In-Content Ads */}
+      {/* Product Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-        {insertShuffledFeedAds(
-          filteredProducts,
-          'store:' + storeSlug + ':' + category + ':' + search + ':' + new Date().toISOString().slice(0, 10)
-        ).map((entry: any) =>
-          entry.type === 'ad' ? (
-            <AdSenseFeedCard key={entry.key} className="min-h-[220px]" />
-          ) : (
-            <div key={entry.key}>
+        {filteredProducts.map((product: any) => (
+            <div key={product.id}>
               <ProductCard
-                product={{ ...entry.product, store_slug: storeSlug, currency_code: merchant?.currency_code || 'NGN' }}
+                product={{ ...product, store_slug: storeSlug, currency_code: merchant?.currency_code || 'NGN' }}
                 isShowcaseMode={isShowcaseMode}
               />
             </div>
-          )
-        )}
+        ))}
       </div>
       
       {filteredProducts.length === 0 && (

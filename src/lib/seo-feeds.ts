@@ -24,6 +24,16 @@ export const BLOG_ARTICLES = [
     slug: 'how-to-find-customers-online-nigeria',
     description: 'Practical ways to attract customers and grow your Nigerian online business.',
   },
+  {
+    title: 'Online Payments and Order Reconciliation for Nigerian Sellers',
+    slug: 'nigerian-online-payments-reconciliation',
+    description: 'Compare payment methods, verify settlement and match transactions to customer orders.',
+  },
+  {
+    title: 'Product Photos and Descriptions That Help Nigerian Customers Decide',
+    slug: 'product-photography-descriptions-nigeria',
+    description: 'A practical checklist for honest product photos, useful descriptions and clearer online listings.',
+  },
 ];
 
 export function escapeXml(value: unknown): string {
