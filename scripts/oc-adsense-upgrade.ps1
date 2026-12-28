@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 $env:NEXT_TELEMETRY_DISABLED = '1'
 foreach ($fn in 'Git','Invoke-Git','Assert-FileContains','Invoke-Gates','Assert-Guards') { if (Test-Path "Function:\$fn") { Remove-Item "Function:\$fn" -Force } }
@@ -44,7 +44,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Codex is not signed in. Run: codex login (or: 
 $execHelp = (& $exe @pre exec --help | Out-String)
 $searchFlag = @(); if ($execHelp -match '--search') { $searchFlag = @('--search') }
 $ErrorActionPreference = 'Continue'
-& $exe @pre exec --sandbox read-only 'Reply with exactly READY. Do not run commands or change anything.'
+'Reply with exactly READY. Do not run commands or change anything.' | & $exe @pre exec --sandbox read-only -
 $smoke = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($smoke -ne 0) { throw 'Codex smoke test failed. On Windows, run codex interactively once and use /setup-default-sandbox (or run this in WSL), then re-run.' }
@@ -100,7 +100,7 @@ $log1 = Join-Path $env:TEMP 'oc-adsense-editorial.log'
 $log2 = Join-Path $env:TEMP 'oc-adsense-marketplace.log'
 Write-Host 'RUN 1/2: editorial content (this takes a while)...' -ForegroundColor Yellow
 $ErrorActionPreference = 'Continue'
-& $exe @pre exec --sandbox workspace-write @searchFlag $task1 | Tee-Object -FilePath $log1
+$task1 | & $exe @pre exec --sandbox workspace-write @searchFlag - | Tee-Object -FilePath $log1
 $code1 = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($code1 -ne 0) { throw "Codex run 1 failed. Log: $log1. Changes left uncommitted; discard with: git reset --hard HEAD; git clean -fd" }
@@ -109,7 +109,7 @@ Invoke-Gates
 Assert-Guards
 Write-Host 'RUN 2/2: marketplace quality + AdSense safety + SEO...' -ForegroundColor Yellow
 $ErrorActionPreference = 'Continue'
-& $exe @pre exec --sandbox workspace-write @searchFlag $task2 | Tee-Object -FilePath $log2
+$task2 | & $exe @pre exec --sandbox workspace-write @searchFlag - | Tee-Object -FilePath $log2
 $code2 = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($code2 -ne 0) { throw "Codex run 2 failed. Log: $log2. Changes left uncommitted; discard with: git reset --hard HEAD; git clean -fd" }
