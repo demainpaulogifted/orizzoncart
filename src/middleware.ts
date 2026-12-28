@@ -103,6 +103,26 @@ export function middleware(req: NextRequest) {
     isMarketplacePath ? '/manifest-marketplace.json' : '/manifest.json'
   );
 
+  // Shared site footer on public browsing pages (pages that render their own footer are excluded).
+  const hasOwnFooter =
+    pathname === '/marketplace' ||
+    pathname === '/orizzoncart-journey' ||
+    pathname === '/about' ||
+    pathname === '/platform' ||
+    pathname === '/blog' ||
+    pathname.startsWith('/blog/') ||
+    pathname === '/terms' ||
+    pathname === '/privacy' ||
+    pathname === '/contact';
+  const isPublicBrowse =
+    pathname === '/' ||
+    pathname.startsWith('/marketplace/') ||
+    pathname === '/track-order';
+  requestHeaders.set(
+    'x-site-footer',
+    isMainHost && isPublicBrowse && !hasOwnFooter ? '1' : '0'
+  );
+
   if (isMarketplaceHost) {
     const url = req.nextUrl.clone();
 

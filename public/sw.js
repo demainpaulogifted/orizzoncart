@@ -1,4 +1,4 @@
-const CACHE = 'orizzoncart-marketplace-v6';
+const CACHE = 'orizzoncart-marketplace-v7';
 const CACHE_PREFIX = 'orizzoncart-marketplace-';
 
 // The same script is also registered at "/" for admin push notifications.
@@ -6,6 +6,7 @@ const CACHE_PREFIX = 'orizzoncart-marketplace-';
 const registrationPath =
   new URL(self.registration.scope).pathname.replace(/\/+$/, '') || '/';
 const isMarketplaceWorker = registrationPath === '/';
+const isLegacyMarketplaceWorker = registrationPath === '/marketplace';
 
 const SHELL = [
   '/',
@@ -31,6 +32,18 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
+    // Legacy '/marketplace'-scoped worker (pre-swap installs): wipe its caches and
+    // retire it so installed PWAs fall through to the network and the root worker.
+    if (isLegacyMarketplaceWorker) {
+      const legacyKeys = await caches.keys();
+      await Promise.all(
+        legacyKeys
+          .filter((key) => key.startsWith(CACHE_PREFIX))
+          .map((key) => caches.delete(key))
+      );
+      await self.registration.unregister();
+      return;
+    }
     const keys = await caches.keys();
     await Promise.all(
       keys

@@ -5,6 +5,7 @@ import './globals.css';
 import { Toaster } from 'sonner';
 import { ConsentManager } from '@/components/privacy/ConsentManager';
 import { MarketplaceAppExperience } from '@/components/marketplace/MarketplaceAppExperience';
+import { MainSiteFooter } from '@/components/marketing/MainSiteFooter';
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from '@vercel/analytics/next';
 
@@ -142,6 +143,7 @@ export default async function RootLayout({
   const requestHeaders = await headers();
   const appManifest =
     requestHeaders.get('x-app-manifest') || '/manifest.json';
+  const showSiteFooter = requestHeaders.get('x-site-footer') === '1';
 
   const host = (requestHeaders.get('host') || '')
     .split(':')[0]
@@ -219,6 +221,12 @@ export default async function RootLayout({
         />
 
         {children}
+
+        {showSiteFooter && (
+          <div className={isMarketplace ? 'pb-24' : undefined}>
+            <MainSiteFooter />
+          </div>
+        )}
 
         <Toaster position="top-center" richColors />
         <Analytics />

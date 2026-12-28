@@ -96,6 +96,12 @@ function PhoneFrame({
 export default function OrizzonCartJourneyPage() {
   return (
     <main className="min-h-screen bg-[#f8f5ff] text-slate-900">
+      {/* Installed PWA / home-screen app must always open the Marketplace, never this landing page */}
+      <script
+        dangerouslySetInnerHTML={{
+          __html: "(function(){try{var m=function(q){return window.matchMedia&&window.matchMedia(q).matches};if(m('(display-mode: standalone)')||m('(display-mode: minimal-ui)')||m('(display-mode: window-controls-overlay)')||navigator.standalone===true||document.referrer.indexOf('android-app://')===0){window.location.replace('/');}}catch(e){}})();",
+        }}
+      />
       {/* Sticky header */}
       <header className="sticky top-0 z-50 border-b border-purple-200/50 bg-gradient-to-r from-purple-600 to-purple-800 text-white shadow-lg">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5">
