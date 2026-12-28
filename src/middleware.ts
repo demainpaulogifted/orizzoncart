@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+﻿import { NextRequest, NextResponse } from 'next/server';
 
 const PLATFORM_PATHS = [
   '/dashboard', '/admin', '/api', '/login', '/signup', '/onboarding',
@@ -8,6 +8,7 @@ const PLATFORM_PATHS = [
   '/icon.png', '/apple-icon.png', '/manifest.webmanifest', '/manifest.json', '/manifest-marketplace.json',
   '/sw.js', '/robots.txt', '/sitemap.xml',
   '/sitemap.txt', '/rss.xml', '/atom.xml',
+  '/sitemap.xml', '/sitemap-static.xml', '/sitemap-blog.xml', '/sitemap-marketplace.xml', '/sitemap-products.xml', '/sitemap-stores.xml',
 ];
 
 const MARKETPLACE_HOSTS = new Set([
@@ -58,16 +59,11 @@ export function middleware(req: NextRequest) {
     return NextResponse.redirect(url, 308);
   }
 
-  // Retire the old text sitemap URL without leaving a duplicate sitemap.
-  if (hostname === 'orizzoncart.com.ng' && pathname === '/sitemap.txt') {
-    const url = req.nextUrl.clone();
-    url.pathname = '/sitemap.xml';
-    return NextResponse.redirect(url, 308);
-  }
+  
 
   const isMarketplaceHost = MARKETPLACE_HOSTS.has(hostname);
 
-  // Invite deep link: /invite/{code} → cookie + signup (except join/dashboard)
+  // Invite deep link: /invite/{code} â†’ cookie + signup (except join/dashboard)
   {
     const inviteMatch = pathname.match(/^\/invite\/([a-z0-9]+)$/i);
     if (inviteMatch) {
@@ -195,3 +191,4 @@ export const config = {
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 };
+
