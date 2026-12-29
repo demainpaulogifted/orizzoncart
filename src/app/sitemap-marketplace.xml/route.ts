@@ -1,4 +1,4 @@
-import type { MetadataRoute } from 'next';
+﻿import type { MetadataRoute } from 'next';
 import { createClient } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
@@ -24,7 +24,14 @@ export async function GET() {
     });
   }
 
-  return new Response(
+
+  // High-value SEO landing pages (added by SEO boost script)
+  marketplacePages.push(
+    { url: `${MAIN_URL}/marketplace/online-shopping-nigeria`, changeFrequency: 'daily', priority: 0.9 },
+    { url: `${MAIN_URL}/marketplace/verified-sellers-nigeria`, changeFrequency: 'daily', priority: 0.9 },
+    { url: `${MAIN_URL}/marketplace/fashion-stores-lagos`, changeFrequency: 'daily', priority: 0.9 },
+  );
+    return new Response(
     generateSitemapXML(marketplacePages),
     {
       headers: {
@@ -61,3 +68,4 @@ ${entries
   .join('\n')}
 </urlset>`;
 }
+

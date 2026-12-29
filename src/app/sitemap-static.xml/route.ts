@@ -1,4 +1,4 @@
-import type { MetadataRoute } from 'next';
+﻿import type { MetadataRoute } from 'next';
 
 export async function GET() {
   const MAIN_URL = 'https://orizzoncart.com.ng';
@@ -15,8 +15,6 @@ export async function GET() {
     { url: `${MAIN_URL}/terms`, changeFrequency: 'yearly', priority: 0.5 },
     { url: `${MAIN_URL}/privacy`, changeFrequency: 'yearly', priority: 0.5 },
     { url: `${MAIN_URL}/track-order`, changeFrequency: 'weekly', priority: 0.6 },
-    { url: `${MAIN_URL}/login`, changeFrequency: 'monthly', priority: 0.5 },
-    { url: `${MAIN_URL}/signup`, changeFrequency: 'monthly', priority: 0.6 },
   ];
 
   return new Response(
@@ -56,3 +54,5 @@ ${entries
   .join('\n')}
 </urlset>`;
 }
+
+
