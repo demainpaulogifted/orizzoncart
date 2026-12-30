@@ -156,7 +156,7 @@ export default async function MarketplaceProductPage({
     ? Boolean(merchant && merchant.is_active && merchant.is_on_marketplace && merchant.merchant_type === 'physical' && merchant.store_slug)
     : Boolean(merchant && merchant.is_active && merchant.merchant_type === 'physical' && merchant.is_verified && merchant.is_on_marketplace && merchant.payment_receiving_status === 'ACTIVE' && merchant.store_slug);
 
-  if (!productVisible) notFound();
+  if (!productVisible || !merchant) notFound();
 
   const moreQuery = admin
     .from('products')
