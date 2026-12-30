@@ -1,4 +1,5 @@
 import { ADSENSE_REVIEW_MODE } from '@/lib/review-mode';
+import { isStorefrontActivated } from '@/lib/storefront-status';
 import type { Metadata } from 'next';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
@@ -106,7 +107,7 @@ export default async function ShopPage({
   const admin = createAdminClient();
   const merchantQuery = admin
     .from('merchants')
-    .select('id, store_slug, store_name, theme_id, last_dashboard_at, country_code')
+    .select('id, store_slug, store_name, theme_id, last_dashboard_at, country_code, is_active, is_on_marketplace, is_verified, payment_receiving_status, cart_status, checkout_status, maintenance_expires_at')
     .eq('is_on_marketplace', true)
     .eq('is_active', true)
     .eq('merchant_type', 'physical');
@@ -140,6 +141,13 @@ export default async function ShopPage({
     list = (data || [])
       .filter((p: any) => matchesCategory(p, cat))
       .filter((p: any) => matchesSearch(p, byId.get(p.merchant_id), q));
+
+    // Water and oil: activated storefronts on top, still-setting-up stores below.
+    list = list.slice().sort((a: any, b: any) => {
+      const ta = isStorefrontActivated(byId.get(a.merchant_id)) ? 0 : 1;
+      const tb = isStorefrontActivated(byId.get(b.merchant_id)) ? 0 : 1;
+      return ta - tb;
+    });
   }
 
   const title = cat

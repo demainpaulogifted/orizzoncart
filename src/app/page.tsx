@@ -102,7 +102,7 @@ export default async function MarketplacePage() {
 
   const merchantQuery = admin
     .from('merchants')
-    .select('id, store_slug, store_name, logo_url, theme_id, last_dashboard_at, country_code, currency_code, is_verified, payment_receiving_status, cart_status, checkout_status, maintenance_expires_at')
+    .select('id, store_slug, store_name, logo_url, theme_id, last_dashboard_at, country_code, currency_code, is_active, is_on_marketplace, is_verified, payment_receiving_status, cart_status, checkout_status, maintenance_expires_at')
     .eq('is_on_marketplace', true)
     .eq('is_active', true)
     .eq('merchant_type', 'physical');
@@ -161,11 +161,14 @@ export default async function MarketplacePage() {
   const dealIds = new Set(productRows.filter(isDeal).map((p: any) => p.id));
   const regularProducts = productRows.filter((p: any) => !dealIds.has(p.id));
 
-  // Fresh For You: strictly the newest products, never shuffled.
-  const fresh = regularProducts.slice(0, 10);
+  // Water and oil: activated storefronts on top, still-setting-up stores below.
+  const activatedRegular = regularProducts.filter((p: any) => isStorefrontActivated(p.merchant));
+  const pendingRegular = regularProducts.filter((p: any) => !isStorefrontActivated(p.merchant));
 
-  // Lightweight rows for the infinite feed (shuffled client-side, unviewed first).
-  const feedProducts: FeedProduct[] = regularProducts.map((p: any) => {
+  // Fresh For You: strictly the newest products from activated stores, never shuffled.
+  const fresh = activatedRegular.slice(0, 10);
+
+  function toFeedRow(p: any): FeedProduct {
     const t = themeFor(p.merchant && p.merchant.theme_id);
     return {
       id: String(p.id),
@@ -177,8 +180,11 @@ export default async function MarketplacePage() {
       store: (p.merchant && p.merchant.store_name) || '',
       storeSlug: (p.merchant && p.merchant.store_slug) || '',
       color: t.variables['--color-primary'],
+      tier: isStorefrontActivated(p.merchant) ? 0 : 1,
     };
-  });
+  }
+
+  const feedProducts: FeedProduct[] = activatedRegular.map(toFeedRow).concat(pendingRegular.map(toFeedRow));
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -335,7 +341,7 @@ export default async function MarketplacePage() {
 
             {fresh.length === 0 ? (
               <div className="bg-white border rounded-2xl p-10 text-center text-gray-500 text-sm">
-                No products yet. Merchants are onboarding! 🏪
+                No new products from activated stores yet. 🏪
               </div>
             ) : (
               <div className="flex gap-3 overflow-x-auto pb-2 -mx-4 px-4">

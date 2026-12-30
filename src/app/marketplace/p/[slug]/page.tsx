@@ -160,7 +160,7 @@ export default async function MarketplaceProductPage({
 
   const moreQuery = admin
     .from('products')
-    .select('id, name, slug, price, currency_code, images, merchants!inner(store_name, store_slug, is_on_marketplace, country_code)')
+    .select('id, name, slug, price, currency_code, images, merchants!inner(store_name, store_slug, is_on_marketplace, country_code, is_active, is_verified, payment_receiving_status, cart_status, checkout_status, maintenance_expires_at)')
     .eq('is_active', true)
     .eq('merchants.is_on_marketplace', true)
     .eq('merchants.is_active', true)
@@ -176,6 +176,13 @@ export default async function MarketplaceProductPage({
         .eq('merchants.is_verified', true)
         .eq('merchants.payment_receiving_status', 'ACTIVE')
         .eq('merchants.country_code', countryCode);
+
+  // Water and oil: activated storefronts first, still-setting-up stores last.
+  const moreOrdered = (more || []).slice().sort((a: any, b: any) => {
+    const ta = isStorefrontActivated(a.merchants) ? 0 : 1;
+    const tb = isStorefrontActivated(b.merchants) ? 0 : 1;
+    return ta - tb;
+  });
 
   const pageUrl = `${MAIN_URL}/marketplace/p/${encodeURIComponent(product.slug || slug)}`;
   const schemaImages = getProductImageUrls(product.images);
@@ -278,7 +285,7 @@ export default async function MarketplaceProductPage({
         <section>
           <h2 className="font-extrabold text-lg mb-3">More to explore</h2>
           <div className="grid grid-cols-2 gap-3">
-            {(more || []).map((p: any) => {
+            {moreOrdered.map((p: any) => {
               const pimg = p.images && p.images[0] ? (p.images[0].url || p.images[0]) : null;
               const storeName = p.merchants?.store_name || 'Store';
               return (

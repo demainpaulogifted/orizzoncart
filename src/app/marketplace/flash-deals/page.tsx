@@ -1,3 +1,5 @@
+import { ADSENSE_REVIEW_MODE } from '@/lib/review-mode';
+import { isStorefrontActivated } from '@/lib/storefront-status';
 import { formatCurrency } from '@/lib/format-currency';
 import type { Metadata } from 'next';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
@@ -22,15 +24,19 @@ export default async function FlashDealsPage() {
   const countryCode = await getMarketplaceCountryCode();
   const admin = createAdminClient();
 
-  const { data: merchants } = await admin
+  const merchantQuery = admin
     .from('merchants')
-    .select('id, store_name, store_slug')
+    .select('id, store_name, store_slug, is_active, is_on_marketplace, is_verified, payment_receiving_status, cart_status, checkout_status, maintenance_expires_at')
     .eq('is_on_marketplace', true)
-    .eq('payment_receiving_status', 'ACTIVE')
-    .eq('is_verified', true)
     .eq('is_active', true)
-    .eq('merchant_type', 'physical')
-    .eq('country_code', countryCode);
+    .eq('merchant_type', 'physical');
+
+  const { data: merchants } = ADSENSE_REVIEW_MODE
+    ? await merchantQuery
+    : await merchantQuery
+        .eq('country_code', countryCode)
+        .eq('payment_receiving_status', 'ACTIVE')
+        .eq('is_verified', true);
 
   const merchantIds = (merchants || []).map((m) => m.id);
   const merchantMap = new Map((merchants || []).map((m) => [m.id, m]));
@@ -39,7 +45,7 @@ export default async function FlashDealsPage() {
   if (merchantIds.length) {
     const { data } = await admin
       .from('products')
-      .select('id, name, slug, price, images, merchant_id, flash_deal_price, flash_deal_ends_at, is_flash_deal')
+      .select('id, name, slug, price, images, merchant_id, flash_deal_price, flash_deal_ends_at, is_flash_deal, currency_code')
       .eq('is_active', true)
       .eq('show_in_marketplace', true)
       .eq('is_flash_deal', true)
@@ -61,6 +67,13 @@ export default async function FlashDealsPage() {
         ...p,
         merchant: merchantMap.get(p.merchant_id),
       }));
+
+    // Water and oil: activated storefronts first, still-setting-up stores last.
+    deals = deals.slice().sort((a: any, b: any) => {
+      const ta = isStorefrontActivated(a.merchant) ? 0 : 1;
+      const tb = isStorefrontActivated(b.merchant) ? 0 : 1;
+      return ta - tb;
+    });
   }
 
   return (

@@ -17,6 +17,7 @@ export type FeedProduct = {
   store: string;
   storeSlug: string;
   color: string;
+  tier: number;
 };
 
 const PAGE_SIZE = 64;
@@ -71,13 +72,18 @@ export function MarketplaceInfiniteFeed({
     return m;
   }, [products]);
 
-  // After mount: unviewed products first (new random order on every load),
-  // already-viewed products pushed to the back. New products are always unviewed.
+  // Water and oil: tier 0 (activated stores) always above tier 1 (still setting up).
+  // Within each tier: unviewed products first, fresh random order on every load.
   useEffect(() => {
     const viewed = readViewed();
-    const unviewed = products.filter((p) => !viewed.has(p.id));
-    const seen = products.filter((p) => viewed.has(p.id));
-    setOrdered(shuffled(unviewed).concat(shuffled(seen)));
+    const order = (arr: FeedProduct[]) => {
+      const unviewed = arr.filter((p) => !viewed.has(p.id));
+      const seen = arr.filter((p) => viewed.has(p.id));
+      return shuffled(unviewed).concat(shuffled(seen));
+    };
+    const top = products.filter((p) => p.tier === 0);
+    const bottom = products.filter((p) => p.tier !== 0);
+    setOrdered(order(top).concat(order(bottom)));
     setVisible(PAGE_SIZE);
   }, [products]);
 
@@ -103,10 +109,17 @@ export function MarketplaceInfiniteFeed({
     return () => document.removeEventListener('click', onClick, true);
   }, [idBySlug]);
 
-  const entries = useMemo(
-    () => insertShuffledFeedAds(ordered, 'home-feed:' + seedKey),
-    [ordered, seedKey]
-  );
+  const entries = useMemo(() => {
+    const top = ordered.filter((p) => p.tier === 0);
+    const bottom = ordered.filter((p) => p.tier !== 0);
+    const topEntries: any[] = insertShuffledFeedAds(top, 'home-feed:' + seedKey);
+    if (!bottom.length) return topEntries;
+    const bottomEntries: any[] = insertShuffledFeedAds(bottom, 'home-feed-pending:' + seedKey).map(
+      (e: any) => ({ ...e, key: 'b-' + e.key })
+    );
+    const divider = top.length ? [{ type: 'divider', key: 'tier-divider' }] : [];
+    return topEntries.concat(divider, bottomEntries);
+  }, [ordered, seedKey]);
 
   // Auto-load the next batch when the visitor nears the end of the grid.
   useEffect(() => {
@@ -131,6 +144,16 @@ export function MarketplaceInfiniteFeed({
     <div>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {shown.map((entry: any) => {
+          if (entry.type === 'divider') {
+            return (
+              <div
+                key={entry.key}
+                className="col-span-full mt-2 rounded-xl border border-dashed border-gray-300 bg-gray-100 px-3 py-2 text-center text-[11px] font-bold text-gray-500"
+              >
+                More from stores still setting up - order via WhatsApp
+              </div>
+            );
+          }
           if (entry.type === 'ad') {
             return <AdSenseFeedCard key={entry.key} className="min-h-[220px]" />;
           }
