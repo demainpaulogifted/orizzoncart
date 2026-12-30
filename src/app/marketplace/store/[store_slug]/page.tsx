@@ -1,3 +1,5 @@
+import { ADSENSE_REVIEW_MODE } from '@/lib/review-mode';
+import { isStorefrontActivated } from '@/lib/storefront-status';
 import { notFound } from "next/navigation";
 import { formatCurrency } from '@/lib/format-currency';
 import type { Metadata } from 'next';
@@ -36,7 +38,7 @@ export async function generateMetadata({
     merchant.is_verified &&
     merchant.is_on_marketplace &&
     merchant.payment_receiving_status === 'ACTIVE' &&
-    merchant.country_code === countryCode
+    (ADSENSE_REVIEW_MODE || merchant.country_code === countryCode)
   );
 
   let hasProducts = false;
@@ -99,7 +101,7 @@ const { data: m } = await admin
 .eq('store_slug', store_slug)
 .maybeSingle();
 
-  if (m && m.country_code !== countryCode) {
+  if (!ADSENSE_REVIEW_MODE && m && m.country_code !== countryCode) {
     return notFound();
   }
 
@@ -111,12 +113,13 @@ Seller not found.
 );
 }
 
-const eligible =
-  m.is_active &&
-  m.merchant_type === 'physical' &&
-  m.is_verified &&
-  m.payment_receiving_status === 'ACTIVE' &&
-  m.is_on_marketplace;
+const eligible = ADSENSE_REVIEW_MODE
+  ? isStorefrontActivated(m) && m.merchant_type === 'physical'
+  : m.is_active &&
+    m.merchant_type === 'physical' &&
+    m.is_verified &&
+    m.payment_receiving_status === 'ACTIVE' &&
+    m.is_on_marketplace;
 
 if (!eligible || !m.store_slug) notFound();
 

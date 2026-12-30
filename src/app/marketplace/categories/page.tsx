@@ -1,3 +1,4 @@
+import { ADSENSE_REVIEW_MODE } from '@/lib/review-mode';
 import type { Metadata } from 'next';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
@@ -103,15 +104,19 @@ export default async function ShopPage({
   const cat = (params.cat || '').trim();
 
   const admin = createAdminClient();
-  const { data: merchants } = await admin
+  const merchantQuery = admin
     .from('merchants')
     .select('id, store_slug, store_name, theme_id, last_dashboard_at, country_code')
-    .eq('country_code', countryCode)
     .eq('is_on_marketplace', true)
-    .eq('payment_receiving_status', 'ACTIVE')
-    .eq('is_verified', true)
     .eq('is_active', true)
     .eq('merchant_type', 'physical');
+
+  const { data: merchants } = ADSENSE_REVIEW_MODE
+    ? await merchantQuery
+    : await merchantQuery
+        .eq('country_code', countryCode)
+        .eq('payment_receiving_status', 'ACTIVE')
+        .eq('is_verified', true);
 
   const ids = (merchants || []).map((m) => m.id);
   const byId = new Map((merchants || []).map((m) => [m.id, m]));

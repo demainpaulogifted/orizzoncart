@@ -8,6 +8,8 @@ export interface SharedCartItem {
   merchant_id: string;
   merchant_name: string;
   merchant_slug: string;
+  merchant_whatsapp?: string | null;
+  storefront_active?: boolean;
   currency_code: string;
   name: string;
   price: number;

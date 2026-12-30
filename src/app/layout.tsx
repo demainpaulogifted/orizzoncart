@@ -1,3 +1,4 @@
+import { ADS_ON_STOREFRONTS } from '@/lib/review-mode';
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
 import Script from 'next/script';                       // ← added
@@ -194,20 +195,22 @@ export default async function RootLayout({
           </>
         )}
 
-        {/* AdSense script – always present so Google crawler can verify the site */}
-        <Script
-          id="adsense-script"
-          async
-          strategy="afterInteractive"
-          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3957914903160068"
-          crossOrigin="anonymous"
-        />
+        {/* AdSense on the main domain only - merchant storefronts stay ad-free (NEXT_PUBLIC_ADS_ON_STOREFRONTS restores them) */}
+        {(!isMerchantStorefront || ADS_ON_STOREFRONTS) && (
+          <Script
+            id="adsense-script"
+            async
+            strategy="afterInteractive"
+            src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3957914903160068"
+            crossOrigin="anonymous"
+          />
+        )}
       </head>
 
       <body className="antialiased">
         <ConsentManager
           enableAnalytics={isMainSite || isMarketplace}
-          enableAds={isMainSite || isMarketplace || isMerchantStorefront}
+          enableAds={isMainSite || isMarketplace || (isMerchantStorefront && ADS_ON_STOREFRONTS)}
           showSettingsButton={!isMarketplace}
         />
 

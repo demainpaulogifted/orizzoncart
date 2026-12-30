@@ -1,3 +1,5 @@
+import { ADSENSE_REVIEW_MODE } from '@/lib/review-mode';
+import { isStorefrontActivated } from '@/lib/storefront-status';
 
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 import { insertShuffledFeedAds } from '@/lib/adsense-feed';
@@ -127,20 +129,27 @@ export default async function MarketplacePage() {
   const bucket = Math.floor(Date.now() / (6 * 60 * 60 * 1000));
   const seed = hashString(sessionSeed + ':' + String(bucket));
 
-  const { data: merchants } = await admin
+  const merchantQuery = admin
     .from('merchants')
-    .select('id, store_slug, store_name, logo_url, theme_id, last_dashboard_at, country_code, currency_code')
-    .eq('country_code', countryCode)
+    .select('id, store_slug, store_name, logo_url, theme_id, last_dashboard_at, country_code, currency_code, is_verified, payment_receiving_status, cart_status, checkout_status, maintenance_expires_at')
     .eq('is_on_marketplace', true)
-    .eq('payment_receiving_status', 'ACTIVE')
-    .eq('is_verified', true)
     .eq('is_active', true)
     .eq('merchant_type', 'physical');
+
+  const { data: merchants } = ADSENSE_REVIEW_MODE
+    ? await merchantQuery
+    : await merchantQuery
+        .eq('country_code', countryCode)
+        .eq('payment_receiving_status', 'ACTIVE')
+        .eq('is_verified', true);
 
   const affinityIds = parseAffinityCookie(cookieStore.get('mkt_affinity')?.value);
 
   const rankedMerchants = rankActiveStores(merchants || [], affinityIds, sessionSeed);
-  const displayMerchants = rankedMerchants.slice(0, 10);
+  const profileEligible = ADSENSE_REVIEW_MODE
+    ? rankedMerchants.filter((m: any) => isStorefrontActivated(m))
+    : rankedMerchants;
+  const displayMerchants = profileEligible.slice(0, 10);
   const merchantIds = rankedMerchants.map((m: any) => m.id);
 
   const { data: products } = merchantIds.length
@@ -269,7 +278,7 @@ export default async function MarketplacePage() {
               </Link>
 
               <span className="text-[9px] bg-white/15 rounded-full px-2 py-1 font-semibold">
-                Verified sellers • {countryCode}
+                {ADSENSE_REVIEW_MODE ? 'All stores • prices as posted' : 'Verified sellers • ' + countryCode}
               </span>
             </div>
 

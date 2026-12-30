@@ -1,3 +1,5 @@
+import { ADSENSE_REVIEW_MODE } from "@/lib/review-mode";
+import { isStorefrontActivated } from "@/lib/storefront-status";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdminClient } from "@/lib/supabase/admin";
@@ -89,17 +91,18 @@ async function readCart(cartId: string, countryCode: string) {
   const productIds = [...new Set(rows.map((row) => row.product_id))];
   const merchantIds = [...new Set(rows.map((row) => row.merchant_id))];
 
+  const merchantsQuery = admin
+    .from("merchants")
+    .select("id, store_name, store_slug, country_code, currency_code, whatsapp_number, is_active, is_verified, is_on_marketplace, payment_receiving_status, cart_status, checkout_status, maintenance_expires_at")
+    .in("id", merchantIds);
+
   const [{ data: products, error: productError }, { data: merchants, error: merchantError }] =
     await Promise.all([
       admin
         .from("products")
-        .select("id, name, price, images, is_digital, is_active, merchant_id, variants, supplier")
+        .select("id, name, price, currency_code, images, is_digital, is_active, merchant_id, variants, supplier")
         .in("id", productIds),
-      admin
-        .from("merchants")
-        .select("id, store_name, store_slug, country_code, currency_code")
-        .in("id", merchantIds)
-        .eq("country_code", countryCode),
+      ADSENSE_REVIEW_MODE ? merchantsQuery : merchantsQuery.eq("country_code", countryCode),
     ]);
 
   if (productError) throw productError;
@@ -148,7 +151,9 @@ async function readCart(cartId: string, countryCode: string) {
       merchant_id: String(row.merchant_id),
       merchant_name: merchant.store_name || merchant.store_slug || "Store",
       merchant_slug: merchant.store_slug || "",
-      currency_code: merchant.currency_code || "NGN",
+      merchant_whatsapp: (merchant as any).whatsapp_number || null,
+      storefront_active: isStorefrontActivated(merchant),
+      currency_code: (product as any).currency_code || merchant.currency_code || "NGN",
       name: product.name,
       price,
       image: variant?.image || product.images,
@@ -207,7 +212,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Store not found." }, { status: 404 });
     }
     const countryCode = await getMarketplaceCountryCode();
-    if (merchant.country_code !== countryCode) {
+    if (!ADSENSE_REVIEW_MODE && merchant.country_code !== countryCode) {
       return NextResponse.json({ error: "This store is not part of your selected country marketplace." }, { status: 403 });
     }
 
@@ -225,7 +230,9 @@ export async function POST(request: NextRequest) {
       !!expired
     ) {
       return NextResponse.json(
-        { error: "This store is in showcase mode and is not accepting orders yet." },
+        { error: ADSENSE_REVIEW_MODE
+            ? "This store has not activated online ordering yet. Please contact the seller on WhatsApp."
+            : "This store is in showcase mode and is not accepting orders yet." },
         { status: 403 }
       );
     }

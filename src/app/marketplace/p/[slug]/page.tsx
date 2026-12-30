@@ -1,3 +1,5 @@
+import { ADSENSE_REVIEW_MODE } from '@/lib/review-mode';
+import { isStorefrontActivated } from '@/lib/storefront-status';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import { notFound } from 'next/navigation';
 import { formatCurrency } from '@/lib/format-currency';
@@ -75,14 +77,9 @@ export async function generateMetadata({
     .eq('id', product.merchant_id)
     .maybeSingle();
 
-  const indexable = Boolean(
-    merchant &&
-    merchant.is_active &&
-    merchant.merchant_type === 'physical' &&
-    merchant.is_verified &&
-    merchant.is_on_marketplace &&
-    merchant.payment_receiving_status === 'ACTIVE'
-  );
+  const indexable = ADSENSE_REVIEW_MODE
+    ? Boolean(merchant && merchant.is_active && merchant.is_on_marketplace && merchant.merchant_type === 'physical')
+    : Boolean(merchant && merchant.is_active && merchant.merchant_type === 'physical' && merchant.is_verified && merchant.is_on_marketplace && merchant.payment_receiving_status === 'ACTIVE');
 
   const pageUrl =
     `${MAIN_URL}/marketplace/p/${encodeURIComponent(product.slug || slug)}`;
@@ -149,36 +146,36 @@ export default async function MarketplaceProductPage({
 
   const { data: merchant } = await admin
     .from('merchants')
-    .select('id, store_name, store_slug, logo_url, is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type')
+    .select('id, store_name, store_slug, logo_url, is_active, is_verified, is_on_marketplace, payment_receiving_status, merchant_type, whatsapp_number, cart_status, checkout_status, maintenance_expires_at')
     .eq('id', product.merchant_id)
     .maybeSingle();
 
-  if (
-    !merchant ||
-    !merchant.is_active ||
-    merchant.merchant_type !== 'physical' ||
-    !merchant.is_verified ||
-    !merchant.is_on_marketplace ||
-    merchant.payment_receiving_status !== 'ACTIVE' ||
-    !merchant.store_slug
-  ) {
-    notFound();
-  }
+  const storefrontActive = isStorefrontActivated(merchant);
 
-  const { data: more } = await admin
+  const productVisible = ADSENSE_REVIEW_MODE
+    ? Boolean(merchant && merchant.is_active && merchant.is_on_marketplace && merchant.merchant_type === 'physical' && merchant.store_slug)
+    : Boolean(merchant && merchant.is_active && merchant.merchant_type === 'physical' && merchant.is_verified && merchant.is_on_marketplace && merchant.payment_receiving_status === 'ACTIVE' && merchant.store_slug);
+
+  if (!productVisible) notFound();
+
+  const moreQuery = admin
     .from('products')
     .select('id, name, slug, price, currency_code, images, merchants!inner(store_name, store_slug, is_on_marketplace, country_code)')
     .eq('is_active', true)
     .eq('merchants.is_on_marketplace', true)
     .eq('merchants.is_active', true)
-    .eq('merchants.is_verified', true)
-    .eq('merchants.payment_receiving_status', 'ACTIVE')
     .eq('merchants.merchant_type', 'physical')
-    .eq('merchants.country_code', countryCode)
     .eq('is_digital', false)
     .neq('id', product.id)
     .order('created_at', { ascending: false })
     .limit(24);
+
+  const { data: more } = ADSENSE_REVIEW_MODE
+    ? await moreQuery
+    : await moreQuery
+        .eq('merchants.is_verified', true)
+        .eq('merchants.payment_receiving_status', 'ACTIVE')
+        .eq('merchants.country_code', countryCode);
 
   const pageUrl = `${MAIN_URL}/marketplace/p/${encodeURIComponent(product.slug || slug)}`;
   const schemaImages = getProductImageUrls(product.images);
@@ -247,15 +244,28 @@ export default async function MarketplaceProductPage({
             </p>
 
             {merchant ? (
-              <Link
-                href={'/marketplace/store/' + merchant.store_slug}
-                className="inline-flex items-center gap-2 text-sm text-gray-600"
-              >
-                🏪 {merchant.store_name} • View profile
-              </Link>
+              !ADSENSE_REVIEW_MODE || storefrontActive ? (
+                <Link
+                  href={'/marketplace/store/' + merchant.store_slug}
+                  className="inline-flex items-center gap-2 text-sm text-gray-600"
+                >
+                  🏪 {merchant.store_name} • View profile
+                </Link>
+              ) : (
+                <span className="inline-flex items-center gap-2 text-sm text-gray-600">
+                  🏪 {merchant.store_name}
+                </span>
+              )
             ) : null}
 
-            <MarketplacePurchasePanel product={product} storeSlug={merchant?.store_slug || ''} currency={(product as any).currency_code} />
+            <MarketplacePurchasePanel
+              product={product}
+              storeSlug={merchant?.store_slug || ''}
+              currency={(product as any).currency_code}
+              storeName={merchant?.store_name || ''}
+              whatsappNumber={(merchant as any)?.whatsapp_number || ''}
+              canOrder={storefrontActive}
+            />
 
             {(product.description || (product as any).description_html) ? (
               <div className="pt-1">

@@ -1,3 +1,4 @@
+import { ADSENSE_REVIEW_MODE } from '@/lib/review-mode';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
@@ -41,15 +42,18 @@ export default async function ActiveStoresPage() {
   const sessionSeed = cookieStore.get('mkt_seed')?.value || 'guest';
   const affinityIds = parseAffinityCookie(cookieStore.get('mkt_affinity')?.value);
 
-  const { data: merchants } = await admin
+  const storesQuery = admin
     .from('merchants')
     .select('id, store_slug, store_name, logo_url, theme_id, last_dashboard_at')
     .eq('is_on_marketplace', true)
     .eq('payment_receiving_status', 'ACTIVE')
     .eq('is_verified', true)
     .eq('is_active', true)
-      .eq('merchant_type', 'physical')
-    .eq('country_code', countryCode);
+    .eq('merchant_type', 'physical');
+
+  const { data: merchants } = ADSENSE_REVIEW_MODE
+    ? await storesQuery.eq('cart_status', 'ENABLED').eq('checkout_status', 'ENABLED')
+    : await storesQuery.eq('country_code', countryCode);
 
   const ranked = rankActiveStores(merchants || [], affinityIds, sessionSeed);
 

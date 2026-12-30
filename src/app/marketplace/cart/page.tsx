@@ -1,4 +1,7 @@
 "use client";
+import { ADSENSE_REVIEW_MODE } from "@/lib/review-mode";
+import { buildCartOrderMessage } from "@/lib/whatsapp";
+import { MarketplaceWhatsAppButton } from "@/components/marketplace/MarketplaceWhatsAppButton";
 import { CartSkeleton } from '@/components/ui/Skeletons';
 import { formatCurrency } from "@/lib/format-currency";
 
@@ -181,6 +184,8 @@ export default function MarketplaceCartPage() {
           merchant_id: string;
           merchant_name: string;
           merchant_slug: string;
+          merchant_whatsapp: string | null;
+          storefront_active: boolean;
           items: SharedCartItem[];
         }
       >
@@ -192,6 +197,8 @@ export default function MarketplaceCartPage() {
           merchant_id: item.merchant_id,
           merchant_name: item.merchant_name,
           merchant_slug: item.merchant_slug,
+          merchant_whatsapp: item.merchant_whatsapp || null,
+          storefront_active: item.storefront_active !== false,
           items: [],
         };
       }
@@ -326,13 +333,15 @@ export default function MarketplaceCartPage() {
                       </div>
                     </div>
 
-                    <Link
-                      href={getStoreUrl(merchantCart.merchant_slug)}
-                      className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-purple-600 hover:text-purple-800"
-                    >
-                      View store & checkout
-                      <ExternalLink size={13} />
-                    </Link>
+                    {(!ADSENSE_REVIEW_MODE || merchantCart.storefront_active) && (
+                      <Link
+                        href={getStoreUrl(merchantCart.merchant_slug)}
+                        className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-purple-600 hover:text-purple-800"
+                      >
+                        View store & checkout
+                        <ExternalLink size={13} />
+                      </Link>
+                    )}
                   </div>
 
                   <div className="divide-y divide-gray-100">
@@ -445,19 +454,43 @@ export default function MarketplaceCartPage() {
                       {formatCurrency(storeSubtotal, merchantCart.items[0]?.currency_code)}
                     </span>
                   </div>
+
+                  {ADSENSE_REVIEW_MODE && (
+                    <div className="border-t border-gray-100 bg-white px-3 py-2.5">
+                      <MarketplaceWhatsAppButton
+                        phone={merchantCart.merchant_whatsapp}
+                        message={buildCartOrderMessage({
+                          storeName: merchantCart.merchant_name,
+                          storeUrl: getStoreUrl(merchantCart.merchant_slug),
+                          currency: merchantCart.items[0]?.currency_code || "NGN",
+                          subtotal: storeSubtotal,
+                          items: merchantCart.items.map((i) => ({
+                            name: i.name,
+                            variantName: i.variant_name,
+                            quantity: i.quantity,
+                            price: i.price,
+                            lineTotal: i.line_total,
+                          })),
+                        })}
+                        label="Send this order on WhatsApp"
+                        fullWidth
+                      />
+                    </div>
+                  )}
                 </section>
               );
             })}
 
             <div className="rounded-xl border border-purple-100 bg-purple-50 p-3">
               <h2 className="text-sm font-bold text-purple-900">
-                Checkout separately with each store
+                {ADSENSE_REVIEW_MODE
+                  ? "Order via WhatsApp - checkout lives in each store"
+                  : "Checkout separately with each store"}
               </h2>
               <p className="mt-1 text-xs leading-5 text-gray-700">
-                Select “View store & checkout” above to see the store's
-                information, delivery details and payment options, then
-                complete your order directly in that store. There is no
-                combined checkout for different stores.
+                {ADSENSE_REVIEW_MODE
+                  ? "There is no checkout on the marketplace. Send your cart to the seller on WhatsApp, or open their store to check out there. Prices stay in each seller's posted currency."
+                  : "Select 'View store & checkout' above to see the store information, delivery details and payment options, then complete your order directly in that store. There is no combined checkout for different stores."}
               </p>
             </div>
 
