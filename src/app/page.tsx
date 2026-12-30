@@ -1,6 +1,3 @@
-import { ADSENSE_REVIEW_MODE } from '@/lib/review-mode';
-import { isStorefrontActivated } from '@/lib/storefront-status';
-
 import AdSenseFeedCard from '@/components/ads/AdSenseFeedCard';
 import { insertShuffledFeedAds } from '@/lib/adsense-feed';
 import Link from 'next/link';
@@ -15,6 +12,9 @@ import { VisitorPushOptIn } from '@/components/marketplace/VisitorPushOptIn';
 import { parseAffinityCookie, rankActiveStores } from '@/lib/active-stores-feed';
 import { getMarketplaceCountryCode } from '@/lib/geo/marketplace-country';
 import { getCurrencySymbol } from '@/lib/geo/country-currency';
+import { ADSENSE_REVIEW_MODE } from '@/lib/review-mode';
+import { isStorefrontActivated } from '@/lib/storefront-status';
+import { MarketplaceInfiniteFeed, type FeedProduct } from '@/components/marketplace/MarketplaceInfiniteFeed';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,34 +67,6 @@ const CATEGORIES = [
   'Jewelry',
 ];
 
-function hashString(str: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function seededShuffle<T>(arr: T[], seed: number): T[] {
-  const a = [...arr];
-  let s = seed >>> 0;
-
-  const rnd = () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(rnd() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-
-  return a;
-}
-
 function productUrl(_storeSlug: string | undefined, slug: string) {
   if (!slug) return '#';
   return '/marketplace/p/' + encodeURIComponent(slug);
@@ -126,8 +98,7 @@ export default async function MarketplacePage() {
 
   const cookieStore = await cookies();
   const sessionSeed = cookieStore.get('mkt_seed')?.value || 'guest';
-  const bucket = Math.floor(Date.now() / (6 * 60 * 60 * 1000));
-  const seed = hashString(sessionSeed + ':' + String(bucket));
+  const dayKey = new Date().toISOString().slice(0, 10);
 
   const merchantQuery = admin
     .from('merchants')
@@ -159,74 +130,55 @@ export default async function MarketplacePage() {
           'id, name, slug, price, compare_at_price, images, merchant_id, currency_code, created_at, is_flash_deal, flash_deal_price, flash_deal_ends_at'
         )
         .not('currency_code', 'is', null)
-      .neq('currency_code', '')
-      .in('merchant_id', merchantIds)
+        .neq('currency_code', '')
+        .in('merchant_id', merchantIds)
         .eq('is_active', true)
         .eq('is_digital', false)
         .order('created_at', { ascending: false })
-        .limit(60)
+        .limit(1500)
     : { data: [] as any[] };
 
   const byId = new Map(rankedMerchants.map((m: any) => [m.id, m]));
-  const merchantRank = new Map(rankedMerchants.map((m: any, i: number) => [m.id, i]));
 
+  // Newest first (query order is created_at desc).
   const productRows = (products || []).map((p: any) => ({
     ...p,
     merchant: byId.get(p.merchant_id),
   }));
 
-  function scoreProduct(p: any) {
-    const affinity = affinityIds.indexOf(p.merchant_id) >= 0 ? 0 : 1;
-    const mRank = merchantRank.has(p.merchant_id)
-      ? (merchantRank.get(p.merchant_id) as number)
-      : 999;
-    const created = p.created_at ? new Date(p.created_at).getTime() : 0;
-
-    return { affinity: affinity, mRank: mRank, created: created };
-  }
-
-  const sortedProducts = productRows.slice().sort(function (a, b) {
-    const sa = scoreProduct(a);
-    const sb = scoreProduct(b);
-
-    if (sa.affinity !== sb.affinity) return sa.affinity - sb.affinity;
-    if (sa.mRank !== sb.mRank) return sa.mRank - sb.mRank;
-
-    return sb.created - sa.created;
-  });
-
-  const windowed: any[] = [];
-
-  for (let i = 0; i < sortedProducts.length; i += 6) {
-    const chunk = sortedProducts.slice(i, i + 6);
-    windowed.push.apply(windowed, seededShuffle(chunk, seed + i));
-  }
-
-  const all = windowed;
   const now = Date.now();
 
-  // Only active Flash Deals (discounted price only here)
-  const deals = all.filter(function (p: any) {
+  function isDeal(p: any) {
     if (!p.is_flash_deal || p.flash_deal_price == null) return false;
     if (Number(p.flash_deal_price) >= Number(p.price)) return false;
-
     if (p.flash_deal_ends_at) {
       const ends = new Date(p.flash_deal_ends_at).getTime();
       if (ends < now) return false;
     }
-
     return true;
-  });
+  }
 
-  // Keep active Flash Deals out of normal product sections.
-  const regularProducts = all.filter(function (p: any) {
-    return !deals.some(function (deal: any) {
-      return deal.id === p.id;
-    });
-  });
+  const dealIds = new Set(productRows.filter(isDeal).map((p: any) => p.id));
+  const regularProducts = productRows.filter((p: any) => !dealIds.has(p.id));
 
+  // Fresh For You: strictly the newest products, never shuffled.
   const fresh = regularProducts.slice(0, 10);
-  const discover = regularProducts.slice(4, 34);
+
+  // Lightweight rows for the infinite feed (shuffled client-side, unviewed first).
+  const feedProducts: FeedProduct[] = regularProducts.map((p: any) => {
+    const t = themeFor(p.merchant && p.merchant.theme_id);
+    return {
+      id: String(p.id),
+      slug: p.slug,
+      name: p.name,
+      price: Number(p.price) || 0,
+      currency: p.currency_code || 'NGN',
+      img: productImageUrls(p.images)[0] || null,
+      store: (p.merchant && p.merchant.store_name) || '',
+      storeSlug: (p.merchant && p.merchant.store_slug) || '',
+      color: t.variables['--color-primary'],
+    };
+  });
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -387,10 +339,7 @@ export default async function MarketplacePage() {
               </div>
             ) : (
               <div className="flex gap-3 overflow-x-auto pb-2 -mx-4 px-4">
-                {insertShuffledFeedAds(
-                  fresh,
-                  'home-fresh:' + new Date().toISOString().slice(0, 10)
-                ).map(function (entry: any) {
+                {insertShuffledFeedAds(fresh, 'home-fresh:' + dayKey).map(function (entry: any) {
                   if (entry.type === 'ad') {
                     return (
                       <AdSenseFeedCard
@@ -451,66 +400,10 @@ export default async function MarketplacePage() {
             <div className="bg-white border rounded-xl p-3">📍 Trackable delivery</div>
           </div>
 
-          {discover.length > 0 && (
+          {feedProducts.length > 0 && (
             <section>
               <h2 className="font-extrabold text-lg mb-3">🧭 Discover</h2>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {insertShuffledFeedAds(
-                  discover,
-                  'home-discover:' + new Date().toISOString().slice(0, 10)
-                ).map(function (entry: any) {
-                  if (entry.type === 'ad') {
-                    return (
-                      <AdSenseFeedCard
-                        key={entry.key}
-                        className="min-h-[220px]"
-                      />
-                    );
-                  }
-
-                  const p: any = entry.product;
-                  const t = themeFor(p.merchant && p.merchant.theme_id);
-                  const img = p.images && p.images[0] ? p.images[0].url : null;
-                  const storeSlug = p.merchant && p.merchant.store_slug;
-
-                  return (
-                    <a
-                      key={'d-' + p.id}
-                      href={productUrl(storeSlug, p.slug)}
-                      className="bg-white rounded-2xl overflow-hidden border border-gray-200 shadow-sm hover:shadow-md"
-                    >
-                      <div className="relative aspect-square bg-gray-100">
-                        {img ? (
-                          <SafeImage src={img} alt={p.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-gray-300 text-3xl">
-                            📦
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="p-2 space-y-1">
-                        <p className="text-xs font-medium line-clamp-2">{p.name}</p>
-
-                        <p
-                          className="text-sm font-extrabold"
-                          style={{ color: t.variables['--color-primary'] }}
-                        >
-                          {getCurrencySymbol(p.currency_code || 'NGN')}
-                          {Number(p.price).toLocaleString()}
-                        </p>
-
-                        <ProductCardAddButton productId={p.id} storeSlug={storeSlug || ''} productSlug={p.slug} />
-
-                        <p className="text-[10px] text-gray-400 truncate">
-                          🏪 {p.merchant && p.merchant.store_name}
-                        </p>
-                      </div>
-                    </a>
-                  );
-                })}
-              </div>
+              <MarketplaceInfiniteFeed products={feedProducts} seedKey={dayKey} />
             </section>
           )}
         </main>

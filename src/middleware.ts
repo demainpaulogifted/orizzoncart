@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
 const PLATFORM_PATHS = [
   '/dashboard', '/admin', '/api', '/login', '/signup', '/onboarding',
@@ -110,8 +110,8 @@ export function middleware(req: NextRequest) {
     pathname === '/terms' ||
     pathname === '/privacy' ||
     pathname === '/contact';
+  // Home uses an infinite feed - no shared footer there.
   const isPublicBrowse =
-    pathname === '/' ||
     pathname.startsWith('/marketplace/') ||
     pathname === '/track-order';
   requestHeaders.set(
